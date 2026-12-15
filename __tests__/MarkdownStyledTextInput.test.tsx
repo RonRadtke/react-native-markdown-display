@@ -165,4 +165,31 @@ describe('MarkdownStyledTextInput', () => {
         });
         expect(tree!.root.findAllByType(MarkdownStyledTextInput)).toHaveLength(1);
     });
+
+    test('ignores defaultValue so the text stays the value', () => {
+        const {tree} = render({defaultValue: 'draft', value: '# kept'});
+
+        expect(tree.root.findByType(TextInput).props.defaultValue).toBeUndefined();
+        expect(childText(tree.root.findByType(TextInput))).toBe('# kept');
+    });
+
+    test('runs the cleanup of a React 19 callback ref instead of calling it with null', () => {
+        const calls: string[] = [];
+        const ref = (instance: TextInput | null): (() => void) => {
+            calls.push(instance ? 'attach' : 'null');
+
+            return () => calls.push('cleanup');
+        };
+        const {tree} = render({ref, value: 'x'});
+
+        renderer.act(() => tree.unmount());
+
+        expect(calls).toEqual(['attach', 'cleanup']);
+    });
+
+    test('lets formatStyles override combined decorations', () => {
+        const {tree} = render({formatStyles: {link: {textDecorationLine: 'none'}, strikethrough: {textDecorationLine: 'none'}}, value: '~~[struck](u)~~'});
+
+        expect(StyleSheet.flatten(styledRun(tree, 'struck').props.style)).toMatchObject({textDecorationLine: 'none'});
+    });
 });

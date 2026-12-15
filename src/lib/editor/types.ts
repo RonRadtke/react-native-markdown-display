@@ -1,3 +1,4 @@
+import type MarkdownIt from 'markdown-it';
 import type {ForwardRefExoticComponent, ReactNode, RefAttributes} from 'react';
 import type {NativeSyntheticEvent, StyleProp, TextInput, TextInputProps, TextInputSelectionChangeEventData, TextStyle, ViewStyle} from 'react-native';
 import type AstRenderer from '../view/AstRenderer';
@@ -141,6 +142,8 @@ export interface MarkdownStyledTextOptions {
     colorScheme?: MarkdownEditorColorScheme | undefined;
     /** Overrides per style key, for example `{syntax: {color: '#999'}, bold: {color: 'black'}}`. */
     formatStyles?: MarkdownStyledTextStyles | undefined;
+    /** markdown-it instance whose block rules decide the structure, e.g. the renderer's instance with container plugins. */
+    markdownit?: MarkdownIt | undefined;
     /** Style `++underline++` like the opt-in underline plugin. Defaults to false, like `createMarkdownIt()`. */
     underline?: boolean | undefined;
 }

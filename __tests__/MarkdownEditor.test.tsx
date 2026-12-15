@@ -2,7 +2,7 @@ import React from 'react';
 import {StyleSheet, Text, TextInput} from 'react-native';
 import renderer from 'react-test-renderer';
 
-import {EditorToolbar, MarkdownEditor, MarkdownStyledTextInput} from '../src';
+import {EditorToolbar, MarkdownEditor, MarkdownStyledTextContext, MarkdownStyledTextInput} from '../src';
 import type {MarkdownEditorMode, MarkdownTextInputCommandPayload} from '../src';
 
 const findPressableByLabel = (
@@ -214,5 +214,27 @@ describe('MarkdownEditor', () => {
 
         expect(styledRuns.length).toBe(2);
         expect(StyleSheet.flatten(styledRuns[0]!.props.style)).toMatchObject({color: 'red'});
+    });
+
+    test.each<MarkdownEditorMode>(['plaintext', 'wysiwyg'])('uses a dark surface for colorScheme dark in %s', (mode) => {
+        const {tree} = renderEditor({colorScheme: 'dark', mode, value: 'x'});
+
+        expect(StyleSheet.flatten(tree.root.findByType(TextInput).props.style)).toMatchObject({backgroundColor: '#1B1F24', color: '#E4E7EB'});
+    });
+
+    test('falls back to an outer MarkdownStyledTextContext', () => {
+        let tree: renderer.ReactTestRenderer | undefined;
+
+        renderer.act(() => {
+            tree = renderer.create(
+                <MarkdownStyledTextContext.Provider value={{formatStyles: {syntax: {color: 'red'}}, underline: true}}>
+                    <MarkdownEditor mode="wysiwyg" onChangeText={jest.fn()} value="++u++" />
+                </MarkdownStyledTextContext.Provider>,
+            );
+        });
+
+        const markers = tree!.root.findAll(node => node.type === Text && node.props.children === '++');
+
+        expect(StyleSheet.flatten(markers[0]!.props.style)).toMatchObject({color: 'red'});
     });
 });

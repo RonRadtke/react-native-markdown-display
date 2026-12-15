@@ -2,41 +2,54 @@ import MarkdownIt from 'markdown-it';
 
 import type {MarkdownCommand} from '../types';
 
+type Token = ReturnType<MarkdownIt['parse']>[number];
+
 /**
  * Kinds of markdown structure the editor recognises in a source string.
  *
- * Inline spans: `bold`, `italic`, `underline`, `strikethrough`, `inline-code`,
- * `escape`, `link`, `image`, `autolink`. Block spans: `heading`, `list-item`,
- * `blockquote`, `code-block`, `thematic-break`, `table`, `table-header-cell`,
- * `table-cell`, `table-pipe`, `table-delimiter`.
+ * Inline: `bold`, `italic`, `underline`, `strikethrough`, `inline-code`,
+ * `escape`, `entity`, `link`, `image`, `autolink`. Blocks: `heading`,
+ * `list-item`, `blockquote`, `quote-marker`, `code-block`, `thematic-break`,
+ * `table`, `table-header-cell`, `table-cell`, `table-pipe`, `table-delimiter`,
+ * `table-extra-cell` (a cell beyond the header's columns, which the renderer
+ * drops), `reference-definition`.
  */
-export type MarkdownSpanType = 'bold' | 'italic' | 'underline' | 'strikethrough' | 'inline-code' | 'escape' | 'link' | 'image' | 'autolink' | 'heading' | 'list-item' | 'blockquote' | 'code-block' | 'thematic-break' | 'table' | 'table-header-cell' | 'table-cell' | 'table-pipe' | 'table-delimiter';
+export type MarkdownSpanType = 'bold' | 'italic' | 'underline' | 'strikethrough' | 'inline-code' | 'escape' | 'entity' | 'link' | 'image' | 'autolink' | 'heading' | 'list-item' | 'blockquote' | 'quote-marker' | 'code-block' | 'thematic-break' | 'table' | 'table-header-cell' | 'table-cell' | 'table-pipe' | 'table-delimiter' | 'table-extra-cell' | 'reference-definition';
 
 /**
  * A recognised piece of markdown structure, in UTF-16 offsets of the source.
  *
  * `[start, contentStart)` and `[contentEnd, end)` are syntax (markers such as
  * `**`, `# `, `](url)` or a fence line); `[contentStart, contentEnd)` is the
- * content they format. Marker-only spans (pipes, thematic breaks) have
- * `contentStart === contentEnd === end`.
+ * content they format. Marker-only spans (pipes, thematic breaks, quote
+ * markers) have `contentStart === contentEnd === end`. An `entity` span covers
+ * a character reference whose rendered text is `replacement`.
  *
- * This is the contract between the parser and any surface that styles
- * markdown source, including native add-ons: the text never changes, only how
- * these ranges are drawn.
+ * This is the contract between the parser and any surface that draws markdown
+ * source, including native add-ons: the text never changes, only how these
+ * ranges are drawn.
  */
 export interface MarkdownSpan {
     contentEnd: number;
     contentStart: number;
     end: number;
-    /** Heading level, blockquote depth, or list indentation in columns. */
+    /** Heading level, blockquote depth, or the list marker's column in its line. */
     level?: number;
     /** For `list-item`: whether the marker is a number. */
     ordered?: boolean;
+    /** For `entity`: the text the renderer shows. */
+    replacement?: string;
     start: number;
     type: MarkdownSpanType;
 }
 
 export interface MarkdownSpanOptions {
+    /**
+     * markdown-it instance whose block rules decide the structure, for example
+     * the renderer's instance with container plugins. Inline styling follows
+     * markdown-it's core inline rules. Defaults to `new MarkdownIt()`.
+     */
+    markdownit?: MarkdownIt | undefined;
     /** Recognise `++underline++` like the opt-in underline plugin. Defaults to false, like `createMarkdownIt()`. */
     underline?: boolean | undefined;
 }
@@ -54,34 +67,27 @@ export interface MarkdownStyledRun {
     text: string;
 }
 
-export type MarkdownLineKind = 'blank' | 'paragraph' | 'heading' | 'setext-text' | 'setext-underline' | 'thematic-break' | 'fence-open' | 'fence-body' | 'fence-close' | 'indented-code' | 'table-header' | 'table-delimiter' | 'table-row' | 'list-item';
+export type MarkdownLineKind = 'blank' | 'paragraph' | 'heading' | 'setext-text' | 'setext-underline' | 'thematic-break' | 'fence-open' | 'fence-body' | 'fence-close' | 'indented-code' | 'table-header' | 'table-delimiter' | 'table-row' | 'html' | 'reference-definition' | 'container-marker';
 
-interface LineContext {
-    kind: MarkdownLineKind;
-    /** Heading level for `heading`, `setext-text` and `setext-underline`. */
-    level: number;
-    quoteDepth: number;
-    /** Offset after the blockquote prefix (`> > `). */
-    quoteEnd: number;
-}
-
-/** Parse result of one line; cached by line text and context and shared between documents. */
+/** Parse result of one line; cached and shared between documents. */
 export interface MarkdownParsedLine {
     readonly runs: readonly MarkdownStyledRun[];
-    /** Spans that start and end on this line, in line-relative offsets. */
+    /** Spans that touch this line, clipped to it, in line-relative offsets (container spans excluded, quote markers included). */
     readonly spans: readonly MarkdownSpan[];
 }
 
 export interface MarkdownEditorLine {
-    readonly kind: MarkdownLineKind;
-    /** Stable React key: the parse key plus an occurrence counter for duplicate lines. */
+    /** Stable React key: unique within the model, unchanged while the line's parse is unchanged. */
     readonly key: string;
+    readonly kind: MarkdownLineKind;
+    /** Heading level for heading lines, otherwise 0. */
     readonly level: number;
+    /** Type of the innermost list item containing the line, if any. */
+    readonly listType: 'bullet' | 'ordered' | null;
     readonly parsed: MarkdownParsedLine;
     readonly quoteDepth: number;
-    readonly quoteEnd: number;
     readonly start: number;
-    /** `'\n'`, `'\r\n'` or `''` for the last line. */
+    /** `'\n'`, `'\r\n'`, `'\r'` or `''` for the last line. */
     readonly terminator: string;
     readonly text: string;
 }
@@ -91,8 +97,11 @@ export interface MarkdownEditorModel {
     readonly source: string;
 }
 
-const md = new MarkdownIt();
-const {helpers, utils} = md;
+const defaultParser = new MarkdownIt();
+const {helpers, utils} = defaultParser;
+
+/** markdown-it's default `maxNesting`. */
+const MAX_NESTING = 100;
 
 type InlineFormat = 'bold' | 'italic' | 'underline' | 'strikethrough';
 
@@ -104,15 +113,11 @@ const EMAIL_RE = /^([a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{
 // eslint-disable-next-line no-control-regex -- copied verbatim from markdown-it
 const AUTOLINK_RE = /^([a-zA-Z][a-zA-Z0-9+.-]{1,31}):([^<>\x00-\x20]*)$/;
 
-const FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const ATX_RE = /^( {0,3})(#{1,6})(?=[ \t]|$)/;
-const SETEXT_RE = /^ {0,3}(=+|-+)[ \t]*$/;
-const HR_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
-const LIST_RE = /^([ \t]*)([-*+]|\d{1,9}[.)])(?=[ \t]|$)([ \t]*)/;
-const QUOTE_RE = /^ {0,3}>[ \t]?/;
-const INDENTED_RE = /^(?: {4}|\t)/;
-const BLANK_RE = /^[ \t]*$/;
-const DELIMITER_CELL_RE = /^:?-+:?$/;
+const QUOTE_MARKER_RE = /^[ \t]{0,3}>[ \t]?/;
+const LIST_MARKER_RE = /^([ \t]*)([-*+]|\d{1,9}[.)])(?=[ \t]|$)([ \t]*)/;
+const FENCE_CLOSER_RE = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/;
+/** The characters `String.prototype.trim` removes. */
+const TRIM_RE = /\s/;
 
 const CODE_MARKER = 0x60;
 const STAR = 0x2a;
@@ -140,24 +145,42 @@ interface DelimiterToken {
 /** Inline token stream: delimiter runs, or `null` for any other token (text, code, link parts). */
 type TokenStream = (DelimiterToken | null)[];
 
-interface ScopeBounds {
-    /** Characters before this offset count as whitespace for delimiter flanking. */
+/** markdown-it's `env.references`; only the presence of a label matters here. */
+type References = Record<string, object>;
+
+/**
+ * Per inline source parse state, mirroring the parts of markdown-it's
+ * `StateInline` that change the result: nesting level, the backtick scan
+ * cache and the `skipToken` position cache. Link label scans and the main
+ * tokenizer share them exactly as in markdown-it.
+ */
+interface InlineState {
+    backticks: number[];
+    backticksScanned: boolean;
+    cache: Map<number, number>;
+    /** Image alt texts are parsed as separate sources; their depth is bounded to keep the stack safe. */
+    imageDepth: number;
+    level: number;
+    /** Start of the inline source: characters before it count as whitespace for flanking. */
     lower: number;
-    /** Characters at or after this offset count as whitespace for delimiter flanking. */
-    upper: number;
+    md: MarkdownIt;
+    references: References | undefined;
+    /** End of the inline source (markdown-it's `src.length`). */
+    srcEnd: number;
+    underline: boolean;
 }
 
 /** Port of markdown-it's `StateInline.scanDelims`. */
-const scanDelims = (line: string, start: number, bounds: ScopeBounds, canSplitWord: boolean): {canClose: boolean; canOpen: boolean; length: number} => {
-    const marker = line.charCodeAt(start);
-    const lastChar = start > bounds.lower ? line.charCodeAt(start - 1) : 0x20;
+const scanDelims = (src: string, start: number, lower: number, upper: number, canSplitWord: boolean): {canClose: boolean; canOpen: boolean; length: number} => {
+    const marker = src.charCodeAt(start);
+    const lastChar = start > lower ? src.charCodeAt(start - 1) : 0x20;
     let pos = start;
 
-    while (pos < bounds.upper && line.charCodeAt(pos) === marker) {
+    while (pos < upper && src.charCodeAt(pos) === marker) {
         pos += 1;
     }
 
-    const nextChar = pos < bounds.upper ? line.charCodeAt(pos) : 0x20;
+    const nextChar = pos < upper ? src.charCodeAt(pos) : 0x20;
     const isLastPunct = utils.isMdAsciiPunct(lastChar) || utils.isPunctChar(String.fromCharCode(lastChar));
     const isNextPunct = utils.isMdAsciiPunct(nextChar) || utils.isPunctChar(String.fromCharCode(nextChar));
     const isLastWhiteSpace = utils.isWhiteSpace(lastChar);
@@ -284,31 +307,13 @@ const pairDelimiters = (tokens: TokenStream, delimiters: Delimiter[], spans: Mar
     }
 };
 
-/**
- * Per inline block parse state, mirroring the parts of markdown-it's
- * `StateInline` that change what gets parsed: the backtick scan cache and the
- * `skipToken` position cache. Both are shared by link label scans and the main
- * tokenizer, exactly as in markdown-it, so a failed link label scan affects the
- * code spans after it the same way.
- */
-interface InlineState {
-    backticks: number[];
-    backticksScanned: boolean;
-    cache: Map<number, number>;
-    /** Start of the inline source: characters before it count as whitespace for flanking. */
-    lower: number;
-    /** End of the inline source (markdown-it's `src.length`). */
-    srcEnd: number;
-    underline: boolean;
-}
-
-const createInlineState = (from: number, to: number, underline: boolean): InlineState => ({backticks: [], backticksScanned: false, cache: new Map(), lower: from, srcEnd: to, underline});
+const createInlineState = (from: number, to: number, md: MarkdownIt, references: References | undefined, underline: boolean, imageDepth: number): InlineState => ({backticks: [], backticksScanned: false, cache: new Map(), imageDepth, level: 0, lower: from, md, references, srcEnd: to, underline});
 
 /** Port of markdown-it's backticks rule: the end of the token and, for a code span, its content range. */
-const scanBackticks = (line: string, start: number, max: number, state: InlineState): {code: {contentEnd: number; contentStart: number} | null; end: number} => {
+const scanBackticks = (src: string, start: number, max: number, state: InlineState): {code: {contentEnd: number; contentStart: number} | null; end: number} => {
     let pos = start + 1;
 
-    while (pos < max && line.charCodeAt(pos) === CODE_MARKER) {
+    while (pos < max && src.charCodeAt(pos) === CODE_MARKER) {
         pos += 1;
     }
 
@@ -321,7 +326,7 @@ const scanBackticks = (line: string, start: number, max: number, state: InlineSt
     let matchEnd = pos;
 
     for (;;) {
-        const matchStart = line.indexOf('`', matchEnd);
+        const matchStart = src.indexOf('`', matchEnd);
 
         if (matchStart === -1 || matchStart >= state.srcEnd) {
             break;
@@ -329,14 +334,14 @@ const scanBackticks = (line: string, start: number, max: number, state: InlineSt
 
         matchEnd = matchStart + 1;
 
-        while (matchEnd < max && line.charCodeAt(matchEnd) === CODE_MARKER) {
+        while (matchEnd < max && src.charCodeAt(matchEnd) === CODE_MARKER) {
             matchEnd += 1;
         }
 
         const closerLength = matchEnd - matchStart;
 
         if (closerLength === openerLength) {
-            const padding = /^ (.+) $/.test(line.slice(pos, matchStart)) ? 1 : 0;
+            const padding = /^ (.+) $/.test(src.slice(pos, matchStart).replace(/\n/g, ' ')) ? 1 : 0;
 
             return {code: {contentEnd: matchStart - padding, contentStart: pos + padding}, end: matchEnd};
         }
@@ -349,33 +354,82 @@ const scanBackticks = (line: string, start: number, max: number, state: InlineSt
     return {code: null, end: pos};
 };
 
-const entityEnd = (line: string, start: number, max: number): number => {
+/** Port of markdown-it's entity rule: the end and the decoded text, or null. */
+const matchEntity = (src: string, start: number, max: number): {end: number; text: string} | null => {
     if (start + 1 >= max) {
-        return -1;
+        return null;
     }
 
-    if (line.charCodeAt(start + 1) === 0x23) {
-        const match = DIGITAL_ENTITY_RE.exec(line.slice(start, start + 12));
+    if (src.charCodeAt(start + 1) === 0x23) {
+        const match = DIGITAL_ENTITY_RE.exec(src.slice(start, start + 12));
 
-        return match ? start + match[0].length : -1;
+        if (!match) {
+            return null;
+        }
+
+        const digits = match[1]!;
+        const code = digits[0]!.toLowerCase() === 'x' ? parseInt(digits.slice(1), 16) : parseInt(digits, 10);
+
+        return {end: start + match[0].length, text: utils.isValidEntityCode(code) ? utils.fromCodePoint(code) : utils.fromCodePoint(0xfffd)};
     }
 
-    const match = NAMED_ENTITY_RE.exec(line.slice(start, start + 34));
+    const match = NAMED_ENTITY_RE.exec(src.slice(start, start + 34));
 
-    return match && utils.unescapeAll(match[0]) !== match[0] ? start + match[0].length : -1;
+    if (!match) {
+        return null;
+    }
+
+    const decoded = utils.unescapeAll(match[0]);
+
+    return decoded === match[0] ? null : {end: start + match[0].length, text: decoded};
 };
 
 /** markdown-it's text rule stops at these characters (rules_inline/text.mjs). */
 const isTerminatorChar = (code: number): boolean => code === 0x0a || code === 0x21 || code === 0x23 || code === 0x24 || code === 0x25 || code === 0x26 || code === 0x2a || code === 0x2b || code === 0x2d || code === 0x3a || code === 0x3c || code === 0x3d || code === 0x3e || code === 0x40 || code === 0x5b || code === 0x5c || code === 0x5d || code === 0x5e || code === 0x5f || code === 0x60 || code === 0x7b || code === 0x7d || code === 0x7e;
 
+const skipSpaces = (src: string, from: number, max: number): number => {
+    let pos = from;
+
+    while (pos < max && utils.isSpace(src.charCodeAt(pos))) {
+        pos += 1;
+    }
+
+    return pos;
+};
+
+/** Port of markdown-it's escape rule: the end of the escape token, or -1. */
+const escapeEnd = (src: string, start: number, max: number): number => {
+    const pos = start + 1;
+
+    if (pos >= max) {
+        return -1;
+    }
+
+    const next = src.charCodeAt(pos);
+
+    if (next === 0x0a) {
+        return skipSpaces(src, pos + 1, max);
+    }
+
+    if (next >= 0xd800 && next <= 0xdbff && pos + 1 < max) {
+        const low = src.charCodeAt(pos + 1);
+
+        if (low >= 0xdc00 && low <= 0xdfff) {
+            return pos + 2;
+        }
+    }
+
+    return pos + 1;
+};
+
 /** End of the token the silent inline rules recognise at `pos`, or -1 (markdown-it's rule order). */
-const silentRuleEnd = (line: string, pos: number, max: number, state: InlineState): number => {
-    const code = line.charCodeAt(pos);
+const silentRuleEnd = (src: string, pos: number, max: number, state: InlineState): number => {
+    const code = src.charCodeAt(pos);
 
     if (!isTerminatorChar(code)) {
         let end = pos + 1;
 
-        while (end < max && !isTerminatorChar(line.charCodeAt(end))) {
+        while (end < max && !isTerminatorChar(src.charCodeAt(end))) {
             end += 1;
         }
 
@@ -383,33 +437,44 @@ const silentRuleEnd = (line: string, pos: number, max: number, state: InlineStat
     }
 
     switch (code) {
+        case 0x0a:
+            return skipSpaces(src, pos + 1, max);
         case 0x5c:
-            return pos + 1 < max ? pos + 2 : -1;
+            return escapeEnd(src, pos, max);
         case CODE_MARKER:
-            return scanBackticks(line, pos, max, state).end;
+            return scanBackticks(src, pos, max, state).end;
         case 0x5b:
-            return linkEnd(line, pos, max, state);
+            return matchLink(src, pos, max, state, false)?.end ?? -1;
         case 0x21:
-            return imageEnd(line, pos, max, state);
+            return matchLink(src, pos, max, state, true)?.end ?? -1;
         case 0x3c:
-            return autolinkEnd(line, pos, max);
+            return autolinkEnd(src, pos, max, state.md);
         case 0x26:
-            return entityEnd(line, pos, max);
+            return matchEntity(src, pos, max)?.end ?? -1;
         default:
             return -1;
     }
 };
 
-/** Port of markdown-it's `ParserInline.skipToken`, including its position cache. */
-const skipToken = (line: string, pos: number, max: number, state: InlineState): number => {
+/** Port of markdown-it's `ParserInline.skipToken`, including its nesting limit and position cache. */
+const skipToken = (src: string, pos: number, max: number, state: InlineState): number => {
     const cached = state.cache.get(pos);
 
     if (cached !== undefined) {
         return cached;
     }
 
-    const end = silentRuleEnd(line, pos, max, state);
-    const next = end === -1 ? pos + 1 : end;
+    let next: number;
+
+    if (state.level < MAX_NESTING) {
+        state.level += 1;
+        const end = silentRuleEnd(src, pos, max, state);
+
+        state.level -= 1;
+        next = end === -1 ? pos + 1 : end;
+    } else {
+        next = max + 1;
+    }
 
     state.cache.set(pos, next);
 
@@ -417,12 +482,12 @@ const skipToken = (line: string, pos: number, max: number, state: InlineState): 
 };
 
 /** Port of markdown-it's `parseLinkLabel`: the offset of the closing `]`, or -1. */
-const parseLinkLabel = (line: string, start: number, max: number, state: InlineState, disableNested: boolean): number => {
+const parseLinkLabel = (src: string, start: number, max: number, state: InlineState, disableNested: boolean): number => {
     let level = 1;
     let pos = start + 1;
 
     while (pos < max) {
-        const marker = line.charCodeAt(pos);
+        const marker = src.charCodeAt(pos);
 
         if (marker === 0x5d) {
             level -= 1;
@@ -434,7 +499,7 @@ const parseLinkLabel = (line: string, start: number, max: number, state: InlineS
 
         const previous = pos;
 
-        pos = skipToken(line, pos, max, state);
+        pos = skipToken(src, pos, max, state);
 
         if (marker === 0x5b) {
             if (previous === pos - 1) {
@@ -448,73 +513,105 @@ const parseLinkLabel = (line: string, start: number, max: number, state: InlineS
     return -1;
 };
 
-const skipLinkSpaces = (line: string, from: number, limit: number): number => {
+const skipLinkSpaces = (src: string, from: number, max: number): number => {
     let pos = from;
 
-    while (pos < limit && (utils.isSpace(line.charCodeAt(pos)) || line.charCodeAt(pos) === 0x0a)) {
+    while (pos < max && (utils.isSpace(src.charCodeAt(pos)) || src.charCodeAt(pos) === 0x0a)) {
         pos += 1;
     }
 
     return pos;
 };
 
-/** Port of the inline part of markdown-it's link and image rules: the offset after `)`, or -1. */
-const inlineLinkEnd = (line: string, labelEnd: number, limit: number): number => {
-    let pos = labelEnd + 1;
-
-    if (pos >= limit || line.charCodeAt(pos) !== 0x28) {
-        return -1;
-    }
-
-    pos = skipLinkSpaces(line, pos + 1, limit);
-
-    if (pos >= limit) {
-        return -1;
-    }
-
-    const destination = helpers.parseLinkDestination(line, pos, limit);
-
-    if (destination.ok) {
-        if (md.validateLink(md.normalizeLink(destination.str))) {
-            pos = destination.pos;
-        }
-
-        const titleStart = skipLinkSpaces(line, pos, limit);
-        const title = helpers.parseLinkTitle(line, titleStart, limit);
-
-        if (titleStart < limit && titleStart !== pos && title.ok) {
-            pos = skipLinkSpaces(line, title.pos, limit);
-        } else {
-            pos = titleStart;
-        }
-    }
-
-    return pos < limit && line.charCodeAt(pos) === 0x29 ? pos + 1 : -1;
-};
-
-/** markdown-it's link rule without reference links (no definitions are known): the end, or -1. */
-function linkEnd(line: string, start: number, max: number, state: InlineState): number {
-    const labelEnd = parseLinkLabel(line, start, max, state, true);
-
-    return labelEnd < 0 ? -1 : inlineLinkEnd(line, labelEnd, max);
+interface LinkMatch {
+    end: number;
+    labelEnd: number;
+    labelStart: number;
 }
 
-function imageEnd(line: string, start: number, max: number, state: InlineState): number {
-    if (line.charCodeAt(start + 1) !== 0x5b) {
-        return -1;
+/** Port of markdown-it's link and image rules, including reference links. */
+function matchLink(src: string, start: number, max: number, state: InlineState, image: boolean): LinkMatch | null {
+    if (image && src.charCodeAt(start + 1) !== 0x5b) {
+        return null;
     }
 
-    const labelEnd = parseLinkLabel(line, start + 1, max, state, false);
+    const labelStart = start + (image ? 2 : 1);
+    const labelEnd = parseLinkLabel(src, labelStart - 1, max, state, !image);
 
-    return labelEnd < 0 ? -1 : inlineLinkEnd(line, labelEnd, max);
+    if (labelEnd < 0) {
+        return null;
+    }
+
+    let pos = labelEnd + 1;
+    let parseReference = true;
+
+    if (pos < max && src.charCodeAt(pos) === 0x28) {
+        parseReference = false;
+        pos = skipLinkSpaces(src, pos + 1, max);
+
+        if (pos >= max) {
+            return null;
+        }
+
+        const destination = helpers.parseLinkDestination(src, pos, max);
+
+        if (destination.ok) {
+            if (state.md.validateLink(state.md.normalizeLink(destination.str))) {
+                pos = destination.pos;
+            }
+
+            const titleStart = skipLinkSpaces(src, pos, max);
+            const title = helpers.parseLinkTitle(src, titleStart, max);
+
+            pos = titleStart < max && titleStart !== pos && title.ok ? skipLinkSpaces(src, title.pos, max) : titleStart;
+        }
+
+        if (pos >= max || src.charCodeAt(pos) !== 0x29) {
+            parseReference = true;
+        }
+
+        pos += 1;
+    }
+
+    if (parseReference) {
+        if (!state.references) {
+            return null;
+        }
+
+        let label = '';
+
+        if (pos < max && src.charCodeAt(pos) === 0x5b) {
+            const referenceStart = pos + 1;
+            const referenceEnd = parseLinkLabel(src, pos, max, state, false);
+
+            if (referenceEnd >= 0) {
+                label = src.slice(referenceStart, referenceEnd);
+                pos = referenceEnd + 1;
+            } else {
+                pos = labelEnd + 1;
+            }
+        } else {
+            pos = labelEnd + 1;
+        }
+
+        if (!label) {
+            label = src.slice(labelStart, labelEnd);
+        }
+
+        if (state.references[utils.normalizeReference(label)] === undefined) {
+            return null;
+        }
+    }
+
+    return {end: pos, labelEnd, labelStart};
 }
 
 /** Port of markdown-it's autolink rule: the offset after `>`, or -1. */
-function autolinkEnd(line: string, start: number, limit: number): number {
+function autolinkEnd(src: string, start: number, max: number, md: MarkdownIt): number {
     let pos = start + 1;
 
-    while (pos < limit) {
-        const code = line.charCodeAt(pos);
+    while (pos < max) {
+        const code = src.charCodeAt(pos);
 
         if (code === 0x3c) {
             return -1;
@@ -527,11 +624,11 @@ function autolinkEnd(line: string, start: number, limit: number): number {
         pos += 1;
     }
 
-    if (pos >= limit) {
+    if (pos >= max) {
         return -1;
     }
 
-    const url = line.slice(start + 1, pos);
+    const url = src.slice(start + 1, pos);
 
     if (AUTOLINK_RE.test(url)) {
         return md.validateLink(md.normalizeLink(url)) ? pos + 1 : -1;
@@ -545,42 +642,55 @@ function autolinkEnd(line: string, start: number, limit: number): number {
 }
 
 /**
- * Tokenize one inline scope (a paragraph line, heading content, table cell or
- * link label) like markdown-it's `ParserInline.tokenize`. Spans for code,
- * escapes, links and images are emitted directly; the returned delimiters
- * still have to be paired with `pairDelimiters`.
+ * Tokenize one inline scope like markdown-it's `ParserInline.tokenize`. Spans
+ * for code, escapes, entities, links and images are emitted directly; the
+ * returned delimiters still have to be paired with `pairDelimiters`.
  */
-const tokenizeScope = (line: string, from: number, to: number, state: InlineState, tokens: TokenStream, spans: MarkdownSpan[]): Delimiter[] => {
+const tokenizeScope = (src: string, from: number, to: number, state: InlineState, tokens: TokenStream, spans: MarkdownSpan[]): Delimiter[] => {
     const delimiters: Delimiter[] = [];
-    const bounds: ScopeBounds = {lower: state.lower, upper: to};
     let pos = from;
 
     while (pos < to) {
-        const code = line.charCodeAt(pos);
+        const code = src.charCodeAt(pos);
 
-        if (!isTerminatorChar(code)) {
+        if (state.level >= MAX_NESTING || !isTerminatorChar(code)) {
             tokens.push(null);
             pos += 1;
 
-            while (pos < to && !isTerminatorChar(line.charCodeAt(pos))) {
+            while (pos < to && !isTerminatorChar(src.charCodeAt(pos))) {
                 pos += 1;
             }
 
             continue;
         }
 
-        if (code === 0x5c && pos + 1 < to) {
-            if (ESCAPABLE.includes(line[pos + 1]!)) {
-                spans.push({contentEnd: pos + 2, contentStart: pos + 1, end: pos + 2, start: pos, type: 'escape'});
-            }
-
+        if (code === 0x0a) {
             tokens.push(null);
-            pos += 2;
+            pos = skipSpaces(src, pos + 1, to);
             continue;
         }
 
+        if (code === 0x5c) {
+            const end = escapeEnd(src, pos, to);
+
+            if (end !== -1) {
+                const escaped = src[pos + 1]!;
+
+                if (escaped === '\n') {
+                    // A hard break: the backslash is syntax.
+                    spans.push({contentEnd: pos + 1, contentStart: pos + 1, end: pos + 1, start: pos, type: 'escape'});
+                } else if (ESCAPABLE.includes(escaped)) {
+                    spans.push({contentEnd: pos + 2, contentStart: pos + 1, end: pos + 2, start: pos, type: 'escape'});
+                }
+
+                tokens.push(null);
+                pos = end;
+                continue;
+            }
+        }
+
         if (code === CODE_MARKER) {
-            const scanned = scanBackticks(line, pos, to, state);
+            const scanned = scanBackticks(src, pos, to, state);
 
             if (scanned.code) {
                 spans.push({contentEnd: scanned.code.contentEnd, contentStart: scanned.code.contentStart, end: scanned.end, start: pos, type: 'inline-code'});
@@ -592,7 +702,7 @@ const tokenizeScope = (line: string, from: number, to: number, state: InlineStat
         }
 
         if (code === TILDE || (code === PLUS && state.underline)) {
-            const scanned = scanDelims(line, pos, bounds, true);
+            const scanned = scanDelims(src, pos, state.lower, to, true);
 
             if (scanned.length >= 2) {
                 let offset = 0;
@@ -619,7 +729,7 @@ const tokenizeScope = (line: string, from: number, to: number, state: InlineStat
         }
 
         if (code === STAR || code === UNDERSCORE) {
-            const scanned = scanDelims(line, pos, bounds, code === STAR);
+            const scanned = scanDelims(src, pos, state.lower, to, code === STAR);
 
             for (let offset = 0; offset < scanned.length; offset += 1) {
                 tokens.push({end: pos + offset + 1, format: DELIMITER_FORMATS[code]!, start: pos + offset});
@@ -631,42 +741,46 @@ const tokenizeScope = (line: string, from: number, to: number, state: InlineStat
         }
 
         if (code === 0x5b) {
-            const labelEnd = parseLinkLabel(line, pos, to, state, true);
-            const end = labelEnd < 0 ? -1 : inlineLinkEnd(line, labelEnd, to);
+            const link = matchLink(src, pos, to, state, false);
 
-            if (end !== -1) {
-                // The label is tokenized with the same state; its delimiters form a scope of their own.
+            if (link) {
+                // The label is tokenized with the same state one level deeper; its delimiters form a scope of their own.
                 const labelSpans: MarkdownSpan[] = [];
 
                 tokens.push(null);
-                pairDelimiters(tokens, tokenizeScope(line, pos + 1, labelEnd, state, tokens, labelSpans), labelSpans);
+                state.level += 1;
+                pairDelimiters(tokens, tokenizeScope(src, link.labelStart, link.labelEnd, state, tokens, labelSpans), labelSpans);
+                state.level -= 1;
                 tokens.push(null);
-                spans.push({contentEnd: labelEnd, contentStart: pos + 1, end, start: pos, type: 'link'}, ...labelSpans);
-                pos = end;
+                spans.push({contentEnd: link.labelEnd, contentStart: link.labelStart, end: link.end, start: pos, type: 'link'}, ...labelSpans);
+                pos = link.end;
                 continue;
             }
         }
 
-        if (code === 0x21 && line.charCodeAt(pos + 1) === 0x5b) {
-            const labelEnd = parseLinkLabel(line, pos + 1, to, state, false);
-            const end = labelEnd < 0 ? -1 : inlineLinkEnd(line, labelEnd, to);
+        if (code === 0x21) {
+            const image = matchLink(src, pos, to, state, true);
 
-            if (end !== -1) {
+            if (image) {
                 // markdown-it parses the alt text as a separate inline source.
                 const altSpans: MarkdownSpan[] = [];
-                const altTokens: TokenStream = [];
-                const altState = createInlineState(pos + 2, labelEnd, state.underline);
 
-                pairDelimiters(altTokens, tokenizeScope(line, pos + 2, labelEnd, altState, altTokens, altSpans), altSpans);
+                if (state.imageDepth < MAX_NESTING) {
+                    const altTokens: TokenStream = [];
+                    const altState = createInlineState(image.labelStart, image.labelEnd, state.md, state.references, state.underline, state.imageDepth + 1);
+
+                    pairDelimiters(altTokens, tokenizeScope(src, image.labelStart, image.labelEnd, altState, altTokens, altSpans), altSpans);
+                }
+
                 tokens.push(null);
-                spans.push({contentEnd: labelEnd, contentStart: pos + 2, end, start: pos, type: 'image'}, ...altSpans);
-                pos = end;
+                spans.push({contentEnd: image.labelEnd, contentStart: image.labelStart, end: image.end, start: pos, type: 'image'}, ...altSpans);
+                pos = image.end;
                 continue;
             }
         }
 
         if (code === 0x3c) {
-            const end = autolinkEnd(line, pos, to);
+            const end = autolinkEnd(src, pos, to, state.md);
 
             if (end !== -1) {
                 tokens.push(null);
@@ -677,11 +791,12 @@ const tokenizeScope = (line: string, from: number, to: number, state: InlineStat
         }
 
         if (code === 0x26) {
-            const end = entityEnd(line, pos, to);
+            const entity = matchEntity(src, pos, to);
 
-            if (end !== -1) {
+            if (entity) {
                 tokens.push(null);
-                pos = end;
+                spans.push({contentEnd: entity.end, contentStart: pos, end: entity.end, replacement: entity.text, start: pos, type: 'entity'});
+                pos = entity.end;
                 continue;
             }
         }
@@ -694,268 +809,703 @@ const tokenizeScope = (line: string, from: number, to: number, state: InlineStat
     return delimiters;
 };
 
-const parseInline = (line: string, from: number, to: number, spans: MarkdownSpan[], underline: boolean): void => {
-    if (from >= to) {
-        return;
+/** Parse an inline source; spans are in offsets of `src`. */
+const parseInlineSource = (src: string, context: BlockContext): MarkdownSpan[] => {
+    const spans: MarkdownSpan[] = [];
+
+    if (src.length > 0) {
+        const tokens: TokenStream = [];
+        const state = createInlineState(0, src.length, context.md, context.references, context.underline, 0);
+
+        pairDelimiters(tokens, tokenizeScope(src, 0, src.length, state, tokens, spans), spans);
     }
 
-    const tokens: TokenStream = [];
-    const state = createInlineState(from, to, underline);
-
-    pairDelimiters(tokens, tokenizeScope(line, from, to, state, tokens, spans), spans);
+    return spans;
 };
 
-const leadingSpacesEnd = (text: string, from: number): number => {
+/* ------------------------------------------------------------------------ */
+/* Block structure                                                          */
+/* ------------------------------------------------------------------------ */
+
+type Container = {kind: 'quote'} | {contentIndent: number; firstLine: number; kind: 'item'; ordered: boolean} | {from: number; kind: 'other'; to: number};
+
+type Leaf = {from: number; kind: 'paragraph' | 'code' | 'hr' | 'html' | 'other'; to: number} | {from: number; kind: 'heading'; level: number; setext: boolean; to: number} | {from: number; kind: 'fence'; markup: string; to: number} | {columns: number; from: number; kind: 'table'; to: number};
+
+interface Interval {
+    end: number;
+    start: number;
+}
+
+interface LinePrefix {
+    /** Offset after the container prefixes. */
+    end: number;
+    /** List items whose first line this is, outermost first, with their marker range. */
+    items: {container: Container; marker: Interval}[];
+    quoteDepth: number;
+    quoteMarkers: Interval[];
+}
+
+/** One line of a block: its text, offset in the block's canonical text (lines joined with `\n`) and container prefix. */
+interface BlockLine {
+    offset: number;
+    prefix: LinePrefix;
+    text: string;
+}
+
+interface BlockContext {
+    md: MarkdownIt;
+    references: References | undefined;
+    underline: boolean;
+}
+
+interface BlockResult {
+    kinds: MarkdownLineKind[];
+    levels: number[];
+    lineOffsets: number[];
+    parsed: MarkdownParsedLine[];
+    /** Spans in canonical block offsets, not clipped to lines. */
+    spans: MarkdownSpan[];
+}
+
+const trimStart = (text: string, from: number, to: number): number => {
     let pos = from;
 
-    while (pos < text.length && (text.charCodeAt(pos) === 0x20 || text.charCodeAt(pos) === 0x09)) {
+    while (pos < to && TRIM_RE.test(text[pos]!)) {
         pos += 1;
     }
 
     return pos;
 };
 
-const trailingSpacesStart = (text: string, from: number, to: number): number => {
+const trimEnd = (text: string, from: number, to: number): number => {
     let pos = to;
 
-    while (pos > from && (text.charCodeAt(pos - 1) === 0x20 || text.charCodeAt(pos - 1) === 0x09)) {
+    while (pos > from && TRIM_RE.test(text[pos - 1]!)) {
         pos -= 1;
     }
 
     return pos;
 };
 
-/** Unescaped pipe offsets of a table line, following markdown-it's `escapedSplit`. */
-const tablePipes = (text: string, from: number): number[] => {
+/** Measure a line's container prefixes in nesting order: blockquote markers, list markers, list content indentation. */
+const measurePrefix = (text: string, lineIndex: number, containers: readonly Container[]): LinePrefix => {
+    const quoteMarkers: Interval[] = [];
+    const items: LinePrefix['items'] = [];
+    let pos = 0;
+
+    for (const container of containers) {
+        if (container.kind === 'quote') {
+            const match = QUOTE_MARKER_RE.exec(text.slice(pos, pos + 8));
+
+            // A lazy continuation line has no marker; the rest of the line is content.
+            if (!match) {
+                break;
+            }
+
+            quoteMarkers.push({end: pos + match[0].length, start: pos + match[0].indexOf('>')});
+            pos += match[0].length;
+            continue;
+        }
+
+        if (container.kind !== 'item') {
+            continue;
+        }
+
+        if (lineIndex === container.firstLine) {
+            const match = LIST_MARKER_RE.exec(text.slice(pos));
+
+            if (!match) {
+                break;
+            }
+
+            const markerStart = pos + match[1]!.length;
+            const markerEnd = markerStart + match[2]!.length;
+            const spaces = match[3]!.length;
+            // Five or more spaces, or an empty first line, put the content one column after the marker.
+            const contentStart = spaces >= 5 || markerEnd + spaces === text.length ? markerEnd + Math.min(spaces, 1) : markerEnd + spaces;
+
+            container.contentIndent = contentStart - pos;
+            items.push({container, marker: {end: contentStart, start: markerStart}});
+            pos = contentStart;
+            continue;
+        }
+
+        let columns = 0;
+        let next = pos;
+
+        while (next < text.length && columns < container.contentIndent && (text[next] === ' ' || text[next] === '\t')) {
+            columns += text[next] === '\t' ? 4 - (columns % 4) : 1;
+            next += 1;
+        }
+
+        pos = next;
+
+        if (columns < container.contentIndent) {
+            break;
+        }
+    }
+
+    return {end: pos, items, quoteDepth: quoteMarkers.length, quoteMarkers};
+};
+
+/** Walk markdown-it's block tokens: the containers of each line and the leaf blocks. */
+const collectStructure = (tokens: readonly Token[], lineCount: number): {containers: Container[][]; leaves: Leaf[]} => {
+    const containers: Container[][] = Array.from({length: lineCount}, () => []);
+    const leaves: Leaf[] = [];
+    const lists: boolean[] = [];
+    const clamp = (line: number): number => Math.min(Math.max(line, 0), lineCount);
+
+    for (let index = 0; index < tokens.length; index += 1) {
+        const token = tokens[index]!;
+
+        if (token.type === 'bullet_list_open' || token.type === 'ordered_list_open') {
+            lists.push(token.type === 'ordered_list_open');
+            continue;
+        }
+
+        if (token.type === 'bullet_list_close' || token.type === 'ordered_list_close') {
+            lists.pop();
+            continue;
+        }
+
+        if (!token.map) {
+            continue;
+        }
+
+        const from = clamp(token.map[0]);
+        const to = clamp(token.map[1]);
+        const mark = (container: Container): void => {
+            for (let line = from; line < to; line += 1) {
+                containers[line]!.push(container);
+            }
+        };
+
+        switch (token.type) {
+            case 'blockquote_open':
+                mark({kind: 'quote'});
+                break;
+            case 'list_item_open':
+                mark({contentIndent: 0, firstLine: from, kind: 'item', ordered: lists[lists.length - 1] === true});
+                break;
+            case 'paragraph_open':
+                leaves.push({from, kind: 'paragraph', to});
+                break;
+            case 'heading_open':
+                leaves.push({from, kind: 'heading', level: Number(token.tag.slice(1)) || 1, setext: token.markup === '=' || token.markup === '-', to});
+                break;
+            case 'fence':
+                leaves.push({from, kind: 'fence', markup: token.markup, to});
+                break;
+            case 'code_block':
+                leaves.push({from, kind: 'code', to});
+                break;
+            case 'hr':
+                leaves.push({from, kind: 'hr', to});
+                break;
+            case 'html_block':
+                leaves.push({from, kind: 'html', to});
+                break;
+            case 'table_open': {
+                let columns = 0;
+
+                while (index + 1 < tokens.length && tokens[index + 1]!.type !== 'table_close') {
+                    index += 1;
+
+                    if (tokens[index]!.type === 'th_open') {
+                        columns += 1;
+                    }
+                }
+
+                leaves.push({columns, from, kind: 'table', to});
+                break;
+            }
+            default:
+                // Plugin blocks: containers mark their lines, other mapped tokens are plain leaves.
+                if (token.nesting === 1) {
+                    mark({from, kind: 'other', to});
+                } else if (token.nesting === 0 && token.type !== 'inline') {
+                    leaves.push({from, kind: 'other', to});
+                }
+        }
+    }
+
+    return {containers, leaves};
+};
+
+/** Virtual inline source with a map from its offsets to canonical block offsets. */
+interface InlineSource {
+    map: number[];
+    src: string;
+}
+
+const appendRange = (source: InlineSource, text: string, from: number, to: number, offset: number): void => {
+    source.src += text.slice(from, to);
+
+    for (let index = from; index < to; index += 1) {
+        source.map.push(offset + index);
+    }
+};
+
+/** Map spans from a virtual inline source back to canonical block offsets. */
+const mapSpans = (spans: readonly MarkdownSpan[], source: InlineSource, out: MarkdownSpan[]): void => {
+    const {length} = source.src;
+    const endAt = (index: number): number => (index === 0 ? (source.map[0] ?? 0) : source.map[index - 1]! + 1);
+    const startAt = (index: number): number => (index < length ? source.map[index]! : endAt(index));
+
+    for (const span of spans) {
+        out.push({...span, contentEnd: endAt(span.contentEnd), contentStart: span.contentStart < span.contentEnd ? startAt(span.contentStart) : endAt(span.contentStart), end: endAt(span.end), start: startAt(span.start)});
+    }
+};
+
+/** Inline-parse paragraph-like lines as one source, as markdown-it does; returns the content range. */
+const parseParagraphLines = (lines: readonly BlockLine[], context: BlockContext, spans: MarkdownSpan[]): Interval | null => {
+    const source: InlineSource = {map: [], src: ''};
+    let range: Interval | null = null;
+
+    lines.forEach((line, index) => {
+        const contentStart = trimStart(line.text, line.prefix.end, line.text.length);
+        const contentEnd = index === lines.length - 1 ? trimEnd(line.text, contentStart, line.text.length) : line.text.length;
+
+        if (index > 0) {
+            const previous = lines[index - 1]!;
+
+            source.src += '\n';
+            source.map.push(previous.offset + previous.text.length);
+        }
+
+        range = {end: line.offset + contentEnd, start: range?.start ?? line.offset + contentStart};
+        appendRange(source, line.text, contentStart, contentEnd, line.offset);
+    });
+
+    mapSpans(parseInlineSource(source.src, context), source, spans);
+
+    return range;
+};
+
+/** Port of markdown-it's heading rule: the hashes and the content range of an ATX heading line. */
+const atxContent = (text: string, from: number): Interval & {hashesStart: number} => {
+    const hashesStart = trimStart(text, from, text.length);
+    let pos = hashesStart;
+
+    while (pos < text.length && text.charCodeAt(pos) === 0x23) {
+        pos += 1;
+    }
+
+    let max = text.length;
+
+    while (max > pos && utils.isSpace(text.charCodeAt(max - 1))) {
+        max -= 1;
+    }
+
+    let closing = max;
+
+    while (closing > pos && text.charCodeAt(closing - 1) === 0x23) {
+        closing -= 1;
+    }
+
+    if (closing > pos && utils.isSpace(text.charCodeAt(closing - 1))) {
+        max = closing;
+    }
+
+    const start = trimStart(text, pos, max);
+
+    return {end: trimEnd(text, start, max), hashesStart, start};
+};
+
+/** Cells of a table row as markdown-it extracts them: an escaped pipe loses its backslash, cells are trimmed. */
+const tableRowCells = (text: string, from: number): {cells: InlineSource[]; escapes: number[]; pipes: number[]} => {
+    const start = trimStart(text, from, text.length);
+    const end = trimEnd(text, start, text.length);
+    const cells: InlineSource[] = [];
+    const escapes: number[] = [];
     const pipes: number[] = [];
+    let current: InlineSource = {map: [], src: ''};
     let escaped = false;
 
-    for (let pos = from; pos < text.length; pos += 1) {
+    for (let pos = start; pos < end; pos += 1) {
         const code = text.charCodeAt(pos);
 
         if (code === 0x7c && !escaped) {
             pipes.push(pos);
+            cells.push(current);
+            current = {map: [], src: ''};
+        } else if (code === 0x7c) {
+            // markdown-it drops the character before an escaped pipe.
+            current.src = current.src.slice(0, -1);
+            current.map.pop();
+            escapes.push(pos - 1);
+            current.src += '|';
+            current.map.push(pos);
+        } else {
+            current.src += text[pos]!;
+            current.map.push(pos);
         }
 
         // markdown-it treats any pipe directly after a backslash as escaped.
         escaped = code === 0x5c;
     }
 
-    return pipes;
+    cells.push(current);
+
+    if (cells.length > 0 && cells[0]!.src === '') {
+        cells.shift();
+    }
+
+    if (cells.length > 0 && cells[cells.length - 1]!.src === '') {
+        cells.pop();
+    }
+
+    return {
+        cells: cells.map(cell => {
+            const cellStart = trimStart(cell.src, 0, cell.src.length);
+            const cellEnd = trimEnd(cell.src, cellStart, cell.src.length);
+
+            return {map: cell.map.slice(cellStart, cellEnd), src: cell.src.slice(cellStart, cellEnd)};
+        }),
+        escapes,
+        pipes,
+    };
 };
 
-const parseTableRow = (text: string, from: number, header: boolean, spans: MarkdownSpan[], underline: boolean): void => {
-    const pipes = tablePipes(text, from);
-    const boundaries = [from - 1, ...pipes, text.length];
+const isFenceCloser = (text: string, from: number, markup: string): boolean => {
+    const match = FENCE_CLOSER_RE.exec(text.slice(from));
 
-    for (const pipe of pipes) {
-        spans.push({contentEnd: pipe + 1, contentStart: pipe + 1, end: pipe + 1, start: pipe, type: 'table-pipe'});
-    }
-
-    for (let index = 0; index + 1 < boundaries.length; index += 1) {
-        const cellStart = leadingSpacesEnd(text, boundaries[index]! + 1);
-        const cellEnd = trailingSpacesStart(text, cellStart, boundaries[index + 1]!);
-
-        if (cellStart >= cellEnd) {
-            continue;
-        }
-
-        spans.push({contentEnd: cellEnd, contentStart: cellStart, end: cellEnd, start: cellStart, type: header ? 'table-header-cell' : 'table-cell'});
-        parseInline(text, cellStart, cellEnd, spans, underline);
-    }
+    return match !== null && match[1]![0] === markup[0] && match[1]!.length >= markup.length;
 };
 
-/** Content range of an ATX heading, following markdown-it's heading rule. */
-const atxContent = (text: string, from: number, hashesEnd: number): {contentEnd: number; contentStart: number} => {
-    const contentStart = leadingSpacesEnd(text, hashesEnd);
-    let max = trailingSpacesStart(text, contentStart, text.length);
-    let closing = max;
+const INLINE_CONTENT_KEYS: Partial<Record<MarkdownSpanType, MarkdownStyleKey>> = {autolink: 'link', bold: 'bold', image: 'image', 'inline-code': 'inline-code', italic: 'italic', link: 'link', strikethrough: 'strikethrough', 'table-header-cell': 'table-header', underline: 'underline'};
 
-    while (closing > contentStart && text.charCodeAt(closing - 1) === 0x23) {
-        closing -= 1;
-    }
+/** Spans whose marker ranges are not drawn as syntax: cells, entities and the block ranges styled by line. */
+const UNMARKED_SPANS: ReadonlySet<MarkdownSpanType> = new Set(['table-header-cell', 'table-cell', 'entity', 'code-block', 'table']);
 
-    if (closing < max && (closing === contentStart || text.charCodeAt(closing - 1) === 0x20 || text.charCodeAt(closing - 1) === 0x09)) {
-        max = trailingSpacesStart(text, contentStart, closing);
-    }
+const WHOLE_LINE_SYNTAX: ReadonlySet<MarkdownLineKind> = new Set(['fence-open', 'fence-close', 'setext-underline', 'container-marker']);
 
-    return {contentEnd: Math.max(max, contentStart), contentStart: Math.max(contentStart, from)};
-};
+const KEY_RANK = new Map<MarkdownStyleKey, number>(MARKDOWN_STYLE_KEY_ORDER.map((key, index) => [key, index]));
 
-const blockStyleKeys = (context: LineContext): MarkdownStyleKey[] => {
+const blockKeys = (kind: MarkdownLineKind, level: number, quoteDepth: number): MarkdownStyleKey[] => {
     const keys: MarkdownStyleKey[] = [];
 
-    if (context.kind === 'heading' || context.kind === 'setext-text') {
-        keys.push(`heading${Math.min(Math.max(context.level, 1), 6)}` as MarkdownStyleKey);
+    if (kind === 'heading' || kind === 'setext-text') {
+        keys.push(`heading${Math.min(Math.max(level, 1), 6)}` as MarkdownStyleKey);
     }
 
-    if (context.quoteDepth > 0) {
+    if (quoteDepth > 0) {
         keys.push('blockquote');
     }
 
-    if (context.kind === 'fence-open' || context.kind === 'fence-body' || context.kind === 'fence-close' || context.kind === 'indented-code') {
+    if (kind === 'fence-open' || kind === 'fence-body' || kind === 'fence-close' || kind === 'indented-code') {
         keys.push('code-block');
     }
 
-    if (context.kind === 'table-header' || context.kind === 'table-delimiter' || context.kind === 'table-row') {
+    if (kind === 'table-header' || kind === 'table-delimiter' || kind === 'table-row') {
         keys.push('table');
     }
 
     return keys;
 };
 
-const INLINE_CONTENT_KEYS: Partial<Record<MarkdownSpanType, MarkdownStyleKey>> = {autolink: 'link', bold: 'bold', image: 'image', 'inline-code': 'inline-code', italic: 'italic', link: 'link', strikethrough: 'strikethrough', 'table-header-cell': 'table-header', underline: 'underline'};
+type StyledInterval = Interval & {key: MarkdownStyleKey};
 
-const KEY_RANK = new Map<MarkdownStyleKey, number>(MARKDOWN_STYLE_KEY_ORDER.map((key, index) => [key, index]));
+/** Split a line into runs that share style keys, with one sweep over the interval boundaries. */
+const computeRuns = (text: string, block: readonly MarkdownStyleKey[], intervals: readonly StyledInterval[]): MarkdownStyledRun[] => {
+    const opens = new Map<number, MarkdownStyleKey[]>();
+    const closes = new Map<number, MarkdownStyleKey[]>();
+    const points = new Set<number>([0, text.length]);
+    const add = (map: Map<number, MarkdownStyleKey[]>, point: number, key: MarkdownStyleKey): void => {
+        const list = map.get(point);
 
-/** Split a line into runs that share style keys. */
-const computeRuns = (text: string, context: LineContext, spans: readonly MarkdownSpan[]): MarkdownStyledRun[] => {
-    const intervals: {end: number; key: MarkdownStyleKey; start: number}[] = [];
-    const push = (start: number, end: number, key: MarkdownStyleKey): void => {
-        if (end > start) {
-            intervals.push({end, key, start});
+        if (list) {
+            list.push(key);
+        } else {
+            map.set(point, [key]);
         }
     };
 
-    for (const span of spans) {
-        const contentKey = INLINE_CONTENT_KEYS[span.type];
-
-        if (contentKey) {
-            push(span.contentStart, span.contentEnd, contentKey);
-        }
-
-        const markerKey: MarkdownStyleKey = span.type === 'list-item' ? 'list-marker' : 'syntax';
-
-        if (span.type !== 'table-header-cell' && span.type !== 'table-cell') {
-            push(span.start, span.contentStart, markerKey);
-            push(span.contentEnd, span.end, markerKey);
-        }
-    }
-
-    if (context.kind === 'fence-open' || context.kind === 'fence-close' || context.kind === 'setext-underline' || context.kind === 'table-delimiter' || context.kind === 'thematic-break') {
-        push(context.quoteEnd, text.length, 'syntax');
-    }
-
-    const block = blockStyleKeys(context);
-    const boundaries = new Set<number>([0, text.length]);
-
     for (const interval of intervals) {
-        boundaries.add(interval.start);
-        boundaries.add(interval.end);
+        if (interval.end > interval.start) {
+            add(opens, interval.start, interval.key);
+            add(closes, interval.end, interval.key);
+            points.add(interval.start);
+            points.add(interval.end);
+        }
     }
 
-    const points = [...boundaries].sort((left, right) => left - right);
+    const sorted = [...points].sort((left, right) => left - right);
+    const counts = new Array<number>(MARKDOWN_STYLE_KEY_ORDER.length).fill(0);
     const runs: MarkdownStyledRun[] = [];
 
-    for (let index = 0; index + 1 < points.length; index += 1) {
-        const start = points[index]!;
-        const end = points[index + 1]!;
-        const keys = new Set<MarkdownStyleKey>(block);
+    for (const key of block) {
+        counts[KEY_RANK.get(key)!]! += 1;
+    }
 
-        for (const interval of intervals) {
-            if (interval.start <= start && interval.end >= end) {
-                keys.add(interval.key);
-            }
+    for (let index = 0; index + 1 < sorted.length; index += 1) {
+        const start = sorted[index]!;
+
+        for (const key of closes.get(start) ?? []) {
+            counts[KEY_RANK.get(key)!]! -= 1;
         }
 
-        const styleKey = [...keys].sort((left, right) => KEY_RANK.get(left)! - KEY_RANK.get(right)!).join('|');
+        for (const key of opens.get(start) ?? []) {
+            counts[KEY_RANK.get(key)!]! += 1;
+        }
+
+        const styleKey = MARKDOWN_STYLE_KEY_ORDER.filter((_key, rank) => counts[rank]! > 0).join('|');
+        const segment = text.slice(start, sorted[index + 1]!);
         const previous = runs[runs.length - 1];
 
         if (previous && previous.styleKey === styleKey) {
-            previous.text += text.slice(start, end);
+            previous.text += segment;
         } else {
-            runs.push({styleKey, text: text.slice(start, end)});
+            runs.push({styleKey, text: segment});
         }
     }
 
     return runs;
 };
 
-const parseLine = (text: string, context: LineContext, underline: boolean): MarkdownParsedLine => {
-    const spans: MarkdownSpan[] = [];
-    const rest = context.quoteEnd;
+/** Clip block spans to one line and compute its styled runs. */
+const buildParsedLine = (line: BlockLine, kind: MarkdownLineKind, level: number, spans: readonly MarkdownSpan[]): MarkdownParsedLine => {
+    const lineEnd = line.offset + line.text.length;
+    const clip = (value: number): number => Math.min(Math.max(value - line.offset, 0), line.text.length);
+    const lineSpans: MarkdownSpan[] = [];
+    const intervals: StyledInterval[] = [];
 
-    if (context.quoteDepth > 0) {
-        spans.push({contentEnd: text.length, contentStart: rest, end: text.length, level: context.quoteDepth, start: 0, type: 'blockquote'});
+    for (const marker of line.prefix.quoteMarkers) {
+        lineSpans.push({contentEnd: marker.end, contentStart: marker.end, end: marker.end, start: marker.start, type: 'quote-marker'});
+        intervals.push({...marker, key: 'syntax'});
     }
 
-    switch (context.kind) {
-        case 'heading': {
-            const match = ATX_RE.exec(text.slice(rest));
-            const hashesEnd = rest + (match ? match[0].length : 0);
-            const {contentEnd, contentStart} = atxContent(text, hashesEnd, hashesEnd);
+    for (const item of line.prefix.items) {
+        intervals.push({...item.marker, key: 'list-marker'});
+    }
 
-            spans.push({contentEnd, contentStart, end: text.length, level: context.level, start: rest, type: 'heading'});
-            parseInline(text, contentStart, contentEnd, spans, underline);
-            break;
+    for (const span of spans) {
+        if (span.start >= lineEnd + (span.start === span.end ? 1 : 0) || span.end <= line.offset) {
+            continue;
         }
-        case 'list-item': {
-            const match = LIST_RE.exec(text.slice(rest));
 
-            if (!match) {
-                parseInline(text, leadingSpacesEnd(text, rest), text.length, spans, underline);
-                break;
+        const clipped: MarkdownSpan = {...span, contentEnd: clip(span.contentEnd), contentStart: clip(span.contentStart), end: clip(span.end), start: clip(span.start)};
+        const contentKey = INLINE_CONTENT_KEYS[span.type];
+
+        lineSpans.push(clipped);
+
+        if (contentKey) {
+            intervals.push({end: clipped.contentEnd, key: contentKey, start: clipped.contentStart});
+        }
+
+        if (!UNMARKED_SPANS.has(span.type)) {
+            intervals.push({end: clipped.contentStart, key: 'syntax', start: clipped.start}, {end: clipped.end, key: 'syntax', start: clipped.contentEnd});
+        }
+    }
+
+    if (WHOLE_LINE_SYNTAX.has(kind)) {
+        intervals.push({end: line.text.length, key: 'syntax', start: line.prefix.end});
+    }
+
+    return {runs: computeRuns(line.text, blockKeys(kind, level, line.prefix.quoteDepth), intervals), spans: lineSpans};
+};
+
+const parseTable = (columns: number, lines: readonly BlockLine[], context: BlockContext, spans: MarkdownSpan[]): void => {
+    lines.forEach((line, index) => {
+        if (index === 1) {
+            return;
+        }
+
+        const row = tableRowCells(line.text, line.prefix.end);
+
+        for (const pipe of row.pipes) {
+            spans.push({contentEnd: line.offset + pipe + 1, contentStart: line.offset + pipe + 1, end: line.offset + pipe + 1, start: line.offset + pipe, type: 'table-pipe'});
+        }
+
+        for (const backslash of row.escapes) {
+            spans.push({contentEnd: line.offset + backslash + 2, contentStart: line.offset + backslash + 1, end: line.offset + backslash + 2, start: line.offset + backslash, type: 'escape'});
+        }
+
+        row.cells.forEach((cell, column) => {
+            if (cell.map.length === 0) {
+                return;
             }
 
-            const indent = match[1]!;
-            const markerEnd = rest + indent.length + match[2]!.length;
-            const spaces = match[3]!.length;
-            // Five or more spaces after the marker start indented code: the content starts after one space.
-            const contentStart = spaces >= 5 ? markerEnd + 1 : markerEnd + spaces;
+            const source: InlineSource = {map: cell.map.map(position => line.offset + position), src: cell.src};
+            const cellStart = source.map[0]!;
+            const cellEnd = source.map[source.map.length - 1]! + 1;
 
-            spans.push({contentEnd: text.length, contentStart, end: text.length, level: indent.replace(/\t/g, '    ').length, ordered: /^\d/.test(match[2]!), start: rest, type: 'list-item'});
-            parseInline(text, contentStart, text.length, spans, underline);
-            break;
+            if (column >= columns) {
+                // markdown-it drops cells beyond the header's column count.
+                spans.push({contentEnd: cellEnd, contentStart: cellEnd, end: cellEnd, start: cellStart, type: 'table-extra-cell'});
+                return;
+            }
+
+            spans.push({contentEnd: cellEnd, contentStart: cellStart, end: cellEnd, start: cellStart, type: index === 0 ? 'table-header-cell' : 'table-cell'});
+            mapSpans(parseInlineSource(cell.src, context), source, spans);
+        });
+    });
+};
+
+type BlockKind = Leaf | 'line' | 'container-marker';
+
+/** Parse one leaf block, or one line outside any leaf, into per-line kinds, runs and spans. */
+const parseBlock = (leaf: BlockKind, lines: readonly BlockLine[], context: BlockContext): BlockResult => {
+    const count = lines.length;
+    const kinds: MarkdownLineKind[] = new Array<MarkdownLineKind>(count).fill('paragraph');
+    const levels: number[] = new Array<number>(count).fill(0);
+    const spans: MarkdownSpan[] = [];
+    const lineEnd = (index: number): number => lines[index]!.offset + lines[index]!.text.length;
+    const contentOf = (index: number): number => lines[index]!.offset + trimStart(lines[index]!.text, lines[index]!.prefix.end, lines[index]!.text.length);
+
+    if (leaf === 'line' || leaf === 'container-marker') {
+        const line = lines[0]!;
+        const blank = trimStart(line.text, line.prefix.end, line.text.length) === line.text.length;
+
+        kinds[0] = leaf === 'container-marker' ? 'container-marker' : blank ? 'blank' : 'reference-definition';
+
+        if (kinds[0] === 'reference-definition') {
+            spans.push({contentEnd: lineEnd(0), contentStart: lineEnd(0), end: lineEnd(0), start: contentOf(0), type: 'reference-definition'});
         }
-        case 'thematic-break':
-            spans.push({contentEnd: text.length, contentStart: text.length, end: text.length, start: rest, type: 'thematic-break'});
-            break;
-        case 'table-delimiter':
-            spans.push({contentEnd: text.length, contentStart: text.length, end: text.length, start: rest, type: 'table-delimiter'});
-            break;
-        case 'table-header':
-        case 'table-row':
-            parseTableRow(text, rest, context.kind === 'table-header', spans, underline);
-            break;
-        case 'paragraph':
-        case 'setext-text':
-            parseInline(text, leadingSpacesEnd(text, rest), text.length, spans, underline);
-            break;
-        default:
-            break;
+    } else {
+        switch (leaf.kind) {
+            case 'paragraph':
+                parseParagraphLines(lines, context, spans);
+                break;
+            case 'heading':
+                if (leaf.setext) {
+                    const content = parseParagraphLines(lines.slice(0, -1), context, spans);
+
+                    kinds.fill('setext-text');
+                    kinds[count - 1] = 'setext-underline';
+                    levels.fill(leaf.level);
+
+                    if (content) {
+                        spans.push({contentEnd: content.end, contentStart: content.start, end: lineEnd(count - 1), level: leaf.level, start: content.start, type: 'heading'});
+                    }
+                } else {
+                    const line = lines[0]!;
+                    const content = atxContent(line.text, line.prefix.end);
+                    const source: InlineSource = {map: [], src: ''};
+
+                    kinds[0] = 'heading';
+                    levels[0] = leaf.level;
+                    spans.push({contentEnd: line.offset + content.end, contentStart: line.offset + content.start, end: lineEnd(0), level: leaf.level, start: line.offset + content.hashesStart, type: 'heading'});
+                    appendRange(source, line.text, content.start, content.end, line.offset);
+                    mapSpans(parseInlineSource(source.src, context), source, spans);
+                }
+                break;
+            case 'fence': {
+                const closed = count > 1 && isFenceCloser(lines[count - 1]!.text, lines[count - 1]!.prefix.end, leaf.markup);
+
+                kinds.fill('fence-body');
+                kinds[0] = 'fence-open';
+
+                if (closed) {
+                    kinds[count - 1] = 'fence-close';
+                }
+
+                spans.push({contentEnd: closed ? lines[count - 1]!.offset : lineEnd(count - 1), contentStart: count > 1 ? lines[1]!.offset : lineEnd(0), end: lineEnd(count - 1), start: contentOf(0), type: 'code-block'});
+                break;
+            }
+            case 'code': {
+                const start = lines[0]!.offset + lines[0]!.prefix.end;
+
+                kinds.fill('indented-code');
+                spans.push({contentEnd: lineEnd(count - 1), contentStart: start, end: lineEnd(count - 1), start, type: 'code-block'});
+                break;
+            }
+            case 'hr':
+                kinds.fill('thematic-break');
+                spans.push({contentEnd: lineEnd(0), contentStart: lineEnd(0), end: lineEnd(0), start: contentOf(0), type: 'thematic-break'});
+                break;
+            case 'html':
+                kinds.fill('html');
+                break;
+            case 'table':
+                kinds.fill('table-row');
+                kinds[0] = 'table-header';
+
+                if (count > 1) {
+                    kinds[1] = 'table-delimiter';
+                    spans.push({contentEnd: lineEnd(1), contentStart: lineEnd(1), end: lineEnd(1), start: contentOf(1), type: 'table-delimiter'});
+                }
+
+                spans.push({contentEnd: lineEnd(count - 1), contentStart: contentOf(0), end: lineEnd(count - 1), start: contentOf(0), type: 'table'});
+                parseTable(leaf.columns, lines, context, spans);
+                break;
+            default:
+                break;
+        }
     }
 
     spans.sort((left, right) => left.start - right.start || right.end - left.end);
 
-    return {runs: computeRuns(text, context, spans), spans};
+    return {kinds, levels, lineOffsets: lines.map(line => line.offset), parsed: lines.map((line, index) => buildParsedLine(line, kinds[index]!, levels[index]!, spans)), spans};
 };
 
-const LINE_CACHE_LIMIT = 4000;
-const MODEL_CACHE_LIMIT = 8;
-const lineCache = new Map<string, MarkdownParsedLine>();
-const modelCache = new Map<string, MarkdownEditorModel>();
+/* ------------------------------------------------------------------------ */
+/* Caches and models                                                        */
+/* ------------------------------------------------------------------------ */
 
+interface ModelBlock {
+    firstLine: number;
+    result: BlockResult;
+}
+
+interface InternalModel {
+    blocks: ModelBlock[];
+    containers: Container[][];
+    model: MarkdownEditorModel;
+    prefixes: LinePrefix[];
+}
+
+const BLOCK_CACHE_MINIMUM = 2000;
+const MODEL_CACHE_LIMIT = 8;
+const blockCache = new Map<string, BlockResult>();
+const modelCache = new Map<string, InternalModel>();
+const parsedIds = new WeakMap<MarkdownParsedLine, number>();
+const parserIds = new WeakMap<MarkdownIt, number>();
+let nextParsedId = 1;
+let nextParserId = 1;
+
+/** Least-recently-used insert: refresh the key and evict the oldest entries above `limit`. */
 const remember = <T>(cache: Map<string, T>, key: string, value: T, limit: number): T => {
+    cache.delete(key);
     cache.set(key, value);
 
-    if (cache.size > limit) {
+    while (cache.size > limit) {
         const oldest = cache.keys().next();
 
-        if (!oldest.done) {
-            cache.delete(oldest.value);
+        if (oldest.done) {
+            break;
         }
+
+        cache.delete(oldest.value);
     }
 
     return value;
 };
 
-const contextKey = (context: LineContext, underline: boolean): string => `${context.kind}:${context.level}:${context.quoteDepth}:${context.quoteEnd}:${underline ? 1 : 0}`;
+const recall = <T>(cache: Map<string, T>, key: string): T | undefined => {
+    const value = cache.get(key);
 
-const parseLineCached = (text: string, context: LineContext, underline: boolean): {key: string; parsed: MarkdownParsedLine} => {
-    const key = `${contextKey(context, underline)}\u0000${text}`;
-    const cached = lineCache.get(key);
+    if (value !== undefined) {
+        cache.delete(key);
+        cache.set(key, value);
+    }
 
-    return {key, parsed: cached ?? remember(lineCache, key, parseLine(text, context, underline), LINE_CACHE_LIMIT)};
+    return value;
+};
+
+/** A copy that does not keep a larger string alive (engines may share memory between a slice and its source). */
+const ownString = (text: string): string => (text.length < 13 ? text : ` ${text}`.slice(1));
+
+const parserId = (md: MarkdownIt): number => {
+    let id = parserIds.get(md);
+
+    if (id === undefined) {
+        id = nextParserId;
+        nextParserId += 1;
+        parserIds.set(md, id);
+    }
+
+    return id;
 };
 
 interface RawLine {
@@ -964,305 +1514,238 @@ interface RawLine {
     text: string;
 }
 
+/** Split on `\r\n`, `\r` and `\n`, which markdown-it all treats as line breaks. */
 const splitLines = (source: string): RawLine[] => {
     const lines: RawLine[] = [];
+    const breaks = /\r\n|\r|\n/g;
     let start = 0;
 
-    for (;;) {
-        const newline = source.indexOf('\n', start);
+    for (let match = breaks.exec(source); match; match = breaks.exec(source)) {
+        lines.push({start, terminator: match[0], text: source.slice(start, match.index)});
+        start = match.index + match[0].length;
+    }
 
-        if (newline === -1) {
-            lines.push({start, terminator: '', text: source.slice(start)});
-            return lines;
-        }
+    lines.push({start, terminator: '', text: source.slice(start)});
 
-        const carriageReturn = newline > start && source.charCodeAt(newline - 1) === 0x0d;
+    return lines;
+};
 
-        lines.push({start, terminator: carriageReturn ? '\r\n' : '\n', text: source.slice(start, carriageReturn ? newline - 1 : newline)});
-        start = newline + 1;
+const prefixSignature = (prefix: LinePrefix): string => `${prefix.end},${prefix.items.map(item => `${item.marker.start}-${item.marker.end}`).join(';')},${prefix.quoteMarkers.map(marker => `${marker.start}-${marker.end}`).join(';')}`;
+
+const kindSignature = (kind: BlockKind): string => {
+    if (typeof kind === 'string') {
+        return kind;
+    }
+
+    switch (kind.kind) {
+        case 'heading':
+            return `heading${kind.level}${kind.setext ? 's' : ''}`;
+        case 'fence':
+            return `fence${kind.markup}`;
+        case 'table':
+            return `table${kind.columns}`;
+        default:
+            return kind.kind;
     }
 };
 
-const quotePrefix = (text: string): {depth: number; end: number} => {
-    let end = 0;
-    let depth = 0;
-
-    for (;;) {
-        const match = QUOTE_RE.exec(text.slice(end));
-
-        if (!match) {
-            return {depth, end};
-        }
-
-        end += match[0].length;
-        depth += 1;
-    }
-};
-
-/** Cell count of a table row after markdown-it drops an empty first and last cell. */
-const tableCellCount = (rest: string): number => {
-    const trimmed = rest.trim();
-    const cells: string[] = [];
-    let last = 0;
-
-    for (const pipe of tablePipes(trimmed, 0)) {
-        cells.push(trimmed.slice(last, pipe));
-        last = pipe + 1;
-    }
-
-    cells.push(trimmed.slice(last));
-
-    if (cells.length > 0 && cells[0] === '') {
-        cells.shift();
-    }
-
-    if (cells.length > 0 && cells[cells.length - 1] === '') {
-        cells.pop();
-    }
-
-    return cells.length;
-};
-
-/** Port of markdown-it's delimiter-row checks: the column count, or -1. */
-const delimiterRowColumns = (rest: string): number => {
-    const trimmed = rest.replace(/^ {0,3}/, '');
-    const first = trimmed.charCodeAt(0);
-    const second = trimmed.charCodeAt(1);
-
-    if (first !== 0x7c && first !== 0x2d && first !== 0x3a) {
-        return -1;
-    }
-
-    if (second !== 0x7c && second !== 0x2d && second !== 0x3a && second !== 0x20 && second !== 0x09) {
-        return -1;
-    }
-
-    if (first === 0x2d && (second === 0x20 || second === 0x09)) {
-        return -1;
-    }
-
-    if (!/^[|\-: \t]+$/.test(trimmed)) {
-        return -1;
-    }
-
-    const columns = trimmed.split('|');
-    let count = 0;
-
-    for (let index = 0; index < columns.length; index += 1) {
-        const cell = columns[index]!.trim();
-
-        if (!cell) {
-            if (index === 0 || index === columns.length - 1) {
-                continue;
-            }
-
-            return -1;
-        }
-
-        if (!DELIMITER_CELL_RE.test(cell)) {
-            return -1;
-        }
-
-        count += 1;
-    }
-
-    return count;
-};
-
-/** Whether a line ends a table body (markdown-it uses the blockquote terminator rules). */
-const endsTable = (rest: string, quoteDepth: number, tableQuoteDepth: number): boolean => quoteDepth !== tableQuoteDepth || INDENTED_RE.test(rest) || FENCE_RE.test(rest) || HR_RE.test(rest) || LIST_RE.test(rest) || ATX_RE.test(rest);
-
-/** Classify every line. Only cheap regular expressions run here; the inline parse is cached per line. */
-const classifyLines = (lines: readonly RawLine[]): LineContext[] => {
-    const contexts: LineContext[] = [];
-    let fence: {length: number; marker: string} | null = null;
-    let tableQuoteDepth = -1;
-    let listOpen = false;
-
-    for (let index = 0; index < lines.length; index += 1) {
-        const text = lines[index]!.text;
-        const previous = contexts[index - 1];
-
-        if (fence) {
-            const match = FENCE_RE.exec(text);
-            const closes: boolean = match !== null && match[2]![0] === fence.marker && match[2]!.length >= fence.length && match[3]!.trim().length === 0;
-
-            contexts.push({kind: closes ? 'fence-close' : 'fence-body', level: 0, quoteDepth: 0, quoteEnd: 0});
-            fence = closes ? null : fence;
-            continue;
-        }
-
-        const quote = quotePrefix(text);
-        const rest = text.slice(quote.end);
-        const context = (kind: MarkdownLineKind, level = 0): LineContext => ({kind, level, quoteDepth: quote.depth, quoteEnd: quote.end});
-
-        if (BLANK_RE.test(rest)) {
-            contexts.push(context('blank'));
-            tableQuoteDepth = -1;
-            continue;
-        }
-
-        const indented = INDENTED_RE.test(rest);
-
-        if (tableQuoteDepth !== -1 && !endsTable(rest, quote.depth, tableQuoteDepth)) {
-            contexts.push(context('table-row'));
-            continue;
-        }
-
-        tableQuoteDepth = -1;
-
-        if (indented && quote.depth === 0 && !listOpen && (!previous || previous.kind === 'blank' || previous.kind === 'indented-code')) {
-            contexts.push(context('indented-code'));
-            continue;
-        }
-
-        const next = lines[index + 1];
-
-        if (!indented && next && rest.includes('|')) {
-            const nextQuote = quotePrefix(next.text);
-            const columns = nextQuote.depth === quote.depth ? delimiterRowColumns(next.text.slice(nextQuote.end)) : -1;
-
-            if (columns > 0 && columns === tableCellCount(rest)) {
-                contexts.push(context('table-header'), {kind: 'table-delimiter', level: 0, quoteDepth: nextQuote.depth, quoteEnd: nextQuote.end});
-                index += 1;
-                tableQuoteDepth = quote.depth;
-                listOpen = false;
-                continue;
-            }
-        }
-
-        const fenceMatch = indented ? null : FENCE_RE.exec(rest);
-
-        if (fenceMatch && !(fenceMatch[2]![0] === '`' && fenceMatch[3]!.includes('`'))) {
-            contexts.push(context('fence-open'));
-            fence = quote.depth === 0 ? {length: fenceMatch[2]!.length, marker: fenceMatch[2]![0]!} : null;
-            listOpen = false;
-            continue;
-        }
-
-        if (previous && previous.kind === 'paragraph' && previous.quoteDepth === quote.depth && SETEXT_RE.test(rest)) {
-            const level = rest.trim()[0] === '=' ? 1 : 2;
-
-            contexts[index - 1] = {...previous, kind: 'setext-text', level};
-            contexts.push(context('setext-underline', level));
-            continue;
-        }
-
-        if (!indented && HR_RE.test(rest)) {
-            contexts.push(context('thematic-break'));
-            listOpen = false;
-            continue;
-        }
-
-        const atx = indented ? null : ATX_RE.exec(rest);
-
-        if (atx) {
-            contexts.push(context('heading', atx[2]!.length));
-            listOpen = false;
-            continue;
-        }
-
-        if (LIST_RE.test(rest)) {
-            contexts.push(context('list-item'));
-            listOpen = true;
-            continue;
-        }
-
-        if (!indented && previous && previous.kind === 'blank') {
-            listOpen = false;
-        }
-
-        contexts.push(context('paragraph'));
-    }
-
-    return contexts;
-};
-
-/**
- * Parse markdown source into editor lines with styled runs. Lines are parsed
- * independently and cached by text and block context, so a keystroke only
- * re-parses the line it touched; whole models are cached by source so every
- * consumer of one value shares a model.
- */
-export const buildMarkdownEditorModel = (source: string, options: MarkdownSpanOptions = {}): MarkdownEditorModel => {
+const buildInternalModel = (source: string, options: MarkdownSpanOptions): InternalModel => {
+    const md = options.markdownit ?? defaultParser;
     const underline = options.underline === true;
-    const cacheKey = `${underline ? 1 : 0}${source}`;
-    const cached = modelCache.get(cacheKey);
+    const modelKey = `${parserId(md)}:${underline ? 1 : 0}:${source}`;
+    const cached = recall(modelCache, modelKey);
 
     if (cached) {
         return cached;
     }
 
     const rawLines = splitLines(source);
-    const contexts = classifyLines(rawLines);
-    const occurrences = new Map<string, number>();
-    const lines: MarkdownEditorLine[] = rawLines.map((raw, index) => {
-        const context = contexts[index]!;
-        const {key, parsed} = parseLineCached(raw.text, context, underline);
-        const occurrence = occurrences.get(key) ?? 0;
+    const env: {references?: References} = {};
+    let tokens: Token[] = [];
 
-        occurrences.set(key, occurrence + 1);
+    try {
+        // markdown-it normalizes line breaks to \n and NUL to U+FFFD; most sources need neither.
+        md.block.parse(/[\r\0]/.test(source) ? rawLines.map(line => line.text.replace(/\0/g, '\uFFFD')).join('\n') : source, md, env, tokens);
+    } catch {
+        // A failing block plugin must not break the editor: the lines are then shown unstyled.
+        tokens = [];
+    }
 
-        return {key: `${occurrence}\u0001${key}`, kind: context.kind, level: context.level, parsed, quoteDepth: context.quoteDepth, quoteEnd: context.quoteEnd, start: raw.start, terminator: raw.terminator, text: raw.text};
+    const {containers, leaves} = collectStructure(tokens, rawLines.length);
+    const references = env.references && Object.keys(env.references).length > 0 ? env.references : undefined;
+    const referenceSignature = references ? Object.keys(references).sort().join('\u0003') : '';
+    const context: BlockContext = {md, references, underline};
+    const prefixes = rawLines.map((line, index) => measurePrefix(line.text, index, containers[index]!));
+    const leafAt = new Int32Array(rawLines.length).fill(-1);
+    const lines: MarkdownEditorLine[] = [];
+    const blocks: ModelBlock[] = [];
+    const occurrences = new Map<number, number>();
+    const blockLimit = Math.max(BLOCK_CACHE_MINIMUM, (leaves.length + rawLines.length) * 2);
+
+    leaves.forEach((leaf, index) => {
+        for (let line = leaf.from; line < leaf.to; line += 1) {
+            leafAt[line] = index;
+        }
     });
 
-    return remember(modelCache, cacheKey, {lines, source}, MODEL_CACHE_LIMIT);
+    for (let index = 0; index < rawLines.length; ) {
+        const leaf = leafAt[index]! >= 0 ? leaves[leafAt[index]!]! : null;
+        const isContainerMarker = leaf === null && containers[index]!.some(container => container.kind === 'other' && (container.from === index || container.to - 1 === index));
+        const kind: BlockKind = leaf && leaf.from === index ? leaf : isContainerMarker ? 'container-marker' : 'line';
+        const to = typeof kind === 'string' ? index + 1 : Math.max(kind.to, index + 1);
+        let signature = `${parserId(md)}:${underline ? 1 : 0}:${kindSignature(kind)}`;
+        let blockText = '';
+
+        for (let line = index; line < to; line += 1) {
+            signature += `|${prefixSignature(prefixes[line]!)}`;
+            blockText += (line > index ? '\n' : '') + rawLines[line]!.text;
+        }
+
+        if (references && blockText.includes('[')) {
+            signature += `|${referenceSignature}`;
+        }
+
+        const key = `${signature}\u0002${blockText}`;
+        let result = recall(blockCache, key);
+
+        if (!result) {
+            const ownText = ownString(blockText);
+            const blockLines: BlockLine[] = [];
+            let offset = 0;
+
+            for (let line = index; line < to; line += 1) {
+                const {length} = rawLines[line]!.text;
+
+                blockLines.push({offset, prefix: prefixes[line]!, text: ownText.slice(offset, offset + length)});
+                offset += length + 1;
+            }
+
+            result = parseBlock(kind, blockLines, context);
+
+            for (const parsed of result.parsed) {
+                parsedIds.set(parsed, nextParsedId);
+                nextParsedId += 1;
+            }
+
+            remember(blockCache, ownString(key), result, blockLimit);
+        }
+
+        blocks.push({firstLine: index, result});
+
+        for (let line = index; line < to; line += 1) {
+            const inBlock = line - index;
+            const parsed = result.parsed[inBlock]!;
+            const id = parsedIds.get(parsed) ?? 0;
+            const occurrence = occurrences.get(id) ?? 0;
+            const item = [...containers[line]!].reverse().find(container => container.kind === 'item');
+            const raw = rawLines[line]!;
+
+            occurrences.set(id, occurrence + 1);
+            lines.push({key: `${id}:${occurrence}`, kind: result.kinds[inBlock]!, level: result.levels[inBlock]!, listType: item && item.kind === 'item' ? (item.ordered ? 'ordered' : 'bullet') : null, parsed, quoteDepth: prefixes[line]!.quoteDepth, start: raw.start, terminator: raw.terminator, text: raw.text});
+        }
+
+        index = to;
+    }
+
+    return remember(modelCache, modelKey, {blocks, containers, model: {lines, source}, prefixes}, MODEL_CACHE_LIMIT);
 };
 
-const isCodeLine = (kind: MarkdownLineKind): boolean => kind === 'fence-open' || kind === 'fence-body' || kind === 'fence-close';
+/**
+ * Parse markdown source into editor lines with styled runs. markdown-it's own
+ * block parser decides the structure; each leaf block (paragraph, heading,
+ * fence, table, ...) is then inline-parsed once and cached by its text and
+ * container prefixes, so a keystroke only re-parses the block it touched.
+ * Whole models are cached by source so every consumer of a value shares one.
+ */
+export const buildMarkdownEditorModel = (source: string, options: MarkdownSpanOptions = {}): MarkdownEditorModel => buildInternalModel(source, options).model;
+
+/** Absolute offset of a canonical block offset. */
+const toAbsolute = (lines: readonly MarkdownEditorLine[], block: ModelBlock, offset: number): number => {
+    const {lineOffsets} = block.result;
+    let index = 0;
+
+    while (index + 1 < lineOffsets.length && lineOffsets[index + 1]! <= offset) {
+        index += 1;
+    }
+
+    const line = lines[block.firstLine + index]!;
+
+    return line.start + Math.min(offset - lineOffsets[index]!, line.text.length);
+};
+
+/** Index after the last non-blank line in `[from, to)`. */
+const contentEndLine = (lines: readonly MarkdownEditorLine[], from: number, to: number): number => {
+    let last = from;
+
+    for (let line = from; line < to; line += 1) {
+        if (lines[line]!.kind !== 'blank') {
+            last = line;
+        }
+    }
+
+    return last;
+};
 
 /**
  * All markdown spans of a source string in absolute offsets, sorted by start
- * (outer spans first). Multi-line blocks (fenced and indented code, tables,
- * setext headings) are reported as one span each.
+ * (outer spans first). Multi-line structures (paragraph emphasis, fenced and
+ * indented code, tables, setext headings, list items and blockquotes) are
+ * reported as one span each, plus a `quote-marker` for every `>`.
  */
 export const buildMarkdownSpans = (source: string, options: MarkdownSpanOptions = {}): MarkdownSpan[] => {
-    const {lines} = buildMarkdownEditorModel(source, options);
+    const {blocks, containers, model, prefixes} = buildInternalModel(source, options);
+    const {lines} = model;
     const spans: MarkdownSpan[] = [];
-    const textEnd = (line: MarkdownEditorLine): number => line.start + line.text.length;
+    const seen = new Set<Container>();
 
-    for (let index = 0; index < lines.length; index += 1) {
-        const line = lines[index]!;
-
-        for (const span of line.parsed.spans) {
-            spans.push({...span, contentEnd: span.contentEnd + line.start, contentStart: span.contentStart + line.start, end: span.end + line.start, start: span.start + line.start});
-        }
-
-        if (line.kind === 'fence-open') {
-            let last = index;
-
-            while (last + 1 < lines.length && (lines[last + 1]!.kind === 'fence-body' || lines[last + 1]!.kind === 'fence-close') && !(last > index && lines[last]!.kind === 'fence-close')) {
-                last += 1;
-            }
-
-            const closed = last > index && lines[last]!.kind === 'fence-close';
-            const contentStart = index + 1 < lines.length && last > index ? lines[index + 1]!.start : textEnd(line);
-            const contentEnd = closed ? lines[last]!.start : textEnd(lines[last]!);
-
-            spans.push({contentEnd: Math.max(contentEnd, contentStart), contentStart, end: textEnd(lines[last]!), start: line.start + line.quoteEnd, type: 'code-block'});
-        } else if (line.kind === 'indented-code' && (index === 0 || lines[index - 1]!.kind !== 'indented-code')) {
-            let last = index;
-
-            while (last + 1 < lines.length && lines[last + 1]!.kind === 'indented-code') {
-                last += 1;
-            }
-
-            spans.push({contentEnd: textEnd(lines[last]!), contentStart: line.start, end: textEnd(lines[last]!), start: line.start, type: 'code-block'});
-        } else if (line.kind === 'table-header') {
-            let last = index + 1;
-
-            while (last + 1 < lines.length && lines[last + 1]!.kind === 'table-row') {
-                last += 1;
-            }
-
-            spans.push({contentEnd: textEnd(lines[last]!), contentStart: line.start + line.quoteEnd, end: textEnd(lines[last]!), start: line.start + line.quoteEnd, type: 'table'});
-        } else if (line.kind === 'setext-text') {
-            const underlineLine = lines[index + 1]!;
-            const contentStart = leadingSpacesEnd(line.text, line.quoteEnd) + line.start;
-
-            spans.push({contentEnd: line.start + trailingSpacesStart(line.text, line.quoteEnd, line.text.length), contentStart, end: textEnd(underlineLine), level: line.level, start: contentStart, type: 'heading'});
+    for (const block of blocks) {
+        for (const span of block.result.spans) {
+            spans.push({...span, contentEnd: toAbsolute(lines, block, span.contentEnd), contentStart: toAbsolute(lines, block, span.contentStart), end: toAbsolute(lines, block, span.end), start: toAbsolute(lines, block, span.start)});
         }
     }
+
+    lines.forEach((line, index) => {
+        const prefix = prefixes[index]!;
+        let quoteDepth = 0;
+
+        for (const marker of prefix.quoteMarkers) {
+            spans.push({contentEnd: line.start + marker.end, contentStart: line.start + marker.end, end: line.start + marker.end, start: line.start + marker.start, type: 'quote-marker'});
+        }
+
+        for (const container of containers[index]!) {
+            if (container.kind === 'quote') {
+                quoteDepth += 1;
+            }
+
+            if (container.kind === 'other' || seen.has(container)) {
+                continue;
+            }
+
+            seen.add(container);
+
+            let to = index;
+
+            while (to < lines.length && containers[to]!.includes(container)) {
+                to += 1;
+            }
+
+            const last = lines[contentEndLine(lines, index, to)]!;
+            const end = last.start + last.text.length;
+
+            if (container.kind === 'item') {
+                const marker = prefix.items.find(item => item.container === container)?.marker;
+
+                if (marker) {
+                    spans.push({contentEnd: end, contentStart: line.start + marker.end, end, level: marker.start, ordered: container.ordered, start: line.start + marker.start, type: 'list-item'});
+                }
+            } else {
+                const marker = prefix.quoteMarkers[quoteDepth - 1];
+                const start = line.start + (marker ? marker.start : 0);
+
+                spans.push({contentEnd: end, contentStart: start, end, level: quoteDepth, start, type: 'blockquote'});
+            }
+        }
+    });
 
     spans.sort((left, right) => left.start - right.start || right.end - left.end);
 
@@ -1293,7 +1776,7 @@ const lineIndexAt = (model: MarkdownEditorModel, offset: number): number => {
 /**
  * Commands that are active at a source offset, used to highlight toolbar
  * buttons: inline formats whose content contains the character before the
- * caret (or that start right at it), plus the block format of the line.
+ * caret (or that start right at it), plus the block formats of the line.
  */
 export const getActiveCommandsAt = (model: MarkdownEditorModel, offset: number): Set<MarkdownCommand> => {
     const active = new Set<MarkdownCommand>();
@@ -1311,10 +1794,6 @@ export const getActiveCommandsAt = (model: MarkdownEditorModel, offset: number):
 
         if (command && inside) {
             active.add(command);
-        } else if (span.type === 'list-item') {
-            active.add(span.ordered ? 'ordered-list' : 'bullet-list');
-        } else if (span.type === 'blockquote') {
-            active.add('blockquote');
         }
     }
 
@@ -1324,7 +1803,15 @@ export const getActiveCommandsAt = (model: MarkdownEditorModel, offset: number):
         active.add(headingCommand);
     }
 
-    if (isCodeLine(line.kind)) {
+    if (line.listType) {
+        active.add(line.listType === 'ordered' ? 'ordered-list' : 'bullet-list');
+    }
+
+    if (line.quoteDepth > 0) {
+        active.add('blockquote');
+    }
+
+    if (line.kind === 'fence-open' || line.kind === 'fence-body' || line.kind === 'fence-close') {
         active.add('code-block');
     }
 

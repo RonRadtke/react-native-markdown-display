@@ -1,5 +1,5 @@
 import React, {createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {type StyleProp, Text, TextInput, type TextStyle} from 'react-native';
+import {type StyleProp, StyleSheet, Text, TextInput, type TextStyle} from 'react-native';
 
 import {darkPalette, decorations, lightPalette} from './style';
 import {buildMarkdownEditorModel, type MarkdownEditorLine, type MarkdownStyleKey} from '../utils/markdownSpans';
@@ -15,16 +15,27 @@ export const MarkdownStyledTextContext = createContext<MarkdownStyledTextOptions
 
 type StyleResolver = (styleKey: string) => StyleProp<TextStyle>;
 
-const setForwardedRef = (forwardedRef: React.ForwardedRef<TextInput>, value: TextInput | null): void => {
+/** Assign a forwarded ref and return the cleanup React 19 runs on detach (a callback ref may return its own). */
+const attachForwardedRef = (forwardedRef: React.ForwardedRef<TextInput>, value: TextInput): (() => void) => {
     if (typeof forwardedRef === 'function') {
-        forwardedRef(value);
-        return;
+        // React 19 callback refs may return a cleanup function; the forwardRef typing only says void.
+        const cleanup = (forwardedRef as (instance: TextInput | null) => void | (() => void))(value);
+
+        return typeof cleanup === 'function' ? cleanup : () => forwardedRef(null);
     }
 
     if (forwardedRef) {
         forwardedRef.current = value;
     }
+
+    return () => {
+        if (forwardedRef) {
+            forwardedRef.current = null;
+        }
+    };
 };
+
+const DECORATED_KEYS: readonly MarkdownStyleKey[] = ['underline', 'link', 'strikethrough'];
 
 /** Turn a run's style key into a cached style array: defaults, then overrides, per key. */
 const createStyleResolver = (colorScheme: MarkdownEditorColorScheme, overrides: MarkdownStyledTextStyles | undefined): StyleResolver => {
@@ -45,8 +56,10 @@ const createStyleResolver = (colorScheme: MarkdownEditorColorScheme, overrides: 
             styles.push(palette[key], overrides?.[key] ?? null);
         }
 
-        // React Native merges decorations by replacement, so combine them explicitly.
-        if (keys.includes('strikethrough') && (keys.includes('underline') || keys.includes('link'))) {
+        // React Native merges decorations by replacement, so combine them explicitly unless an override sets its own.
+        const overridden = DECORATED_KEYS.some(key => keys.includes(key) && StyleSheet.flatten(overrides?.[key])?.textDecorationLine !== undefined);
+
+        if (!overridden && keys.includes('strikethrough') && (keys.includes('underline') || keys.includes('link'))) {
             styles.push(decorations.underlineStrikethrough);
         }
 
@@ -97,16 +110,17 @@ interface SurfaceState {
  * `inputComponent` to `MarkdownTextInput` or `MarkdownComposer`.
  *
  * Like any controlled input it expects the parent to commit `value`
- * synchronously. Because the styled text is passed as children (React Native
+ * synchronously; `defaultValue` is ignored. Because the styled text is passed as children (React Native
  * does not allow children together with `value`), a rejected edit cannot be
  * reverted in place: the input is recreated with the previous text instead.
  */
-const MarkdownStyledTextInput = React.forwardRef<TextInput, MarkdownStyledTextInputProps>(function MarkdownStyledTextInput({colorScheme, formatStyles, onChangeText, style, underline, value, ...textInputProps}, ref) {
+const MarkdownStyledTextInput = React.forwardRef<TextInput, MarkdownStyledTextInputProps>(function MarkdownStyledTextInput({colorScheme, formatStyles, markdownit, onChangeText, style, underline, value, ...textInputProps}, ref) {
     const context = useContext(MarkdownStyledTextContext);
     const scheme = colorScheme ?? context.colorScheme ?? 'light';
     const overrides = formatStyles ?? context.formatStyles;
     const recognizeUnderline = underline ?? context.underline ?? false;
-    const model = useMemo(() => buildMarkdownEditorModel(value, {underline: recognizeUnderline}), [recognizeUnderline, value]);
+    const parser = markdownit ?? context.markdownit;
+    const model = useMemo(() => buildMarkdownEditorModel(value, {markdownit: parser, underline: recognizeUnderline}), [parser, recognizeUnderline, value]);
     const resolve = useMemo(() => createStyleResolver(scheme, overrides), [overrides, scheme]);
     const inputRef = useRef<TextInput | null>(null);
     const [surface, setSurface] = useState<SurfaceState>({generation: 0, pending: null, restoreFocus: false});
@@ -118,9 +132,18 @@ const MarkdownStyledTextInput = React.forwardRef<TextInput, MarkdownStyledTextIn
     }
 
     const setInputRef = useCallback(
-        (input: TextInput | null): void => {
+        (input: TextInput | null): (() => void) | undefined => {
+            if (!input) {
+                return undefined;
+            }
+
             inputRef.current = input;
-            setForwardedRef(ref, input);
+            const detach = attachForwardedRef(ref, input);
+
+            return () => {
+                inputRef.current = null;
+                detach();
+            };
         },
         [ref],
     );
@@ -139,7 +162,7 @@ const MarkdownStyledTextInput = React.forwardRef<TextInput, MarkdownStyledTextIn
     };
 
     return (
-        <TextInput {...textInputProps} key={surface.generation} onChangeText={handleChangeText} ref={setInputRef} style={[(scheme === 'dark' ? darkPalette : lightPalette).base, style]}>
+        <TextInput {...textInputProps} defaultValue={undefined} key={surface.generation} onChangeText={handleChangeText} ref={setInputRef} style={[(scheme === 'dark' ? darkPalette : lightPalette).base, style]}>
             {value.length > 0 ? model.lines.map(line => <StyledLine key={line.key} line={line} resolve={resolve} />) : null}
         </TextInput>
     );

@@ -106,8 +106,10 @@ describe('inline parity with markdown-it', () => {
 
             line = line.trim();
 
-            // Block syntax and hard breaks change what markdown-it treats as inline content.
-            if (line.length === 0 || BLOCK_START_RE.test(line) || /\\$/.test(line) || line.includes('|')) {
+            // Block syntax, reference definitions and hard breaks change what markdown-it treats as inline content.
+            const blockTokens = md.parse(line, {});
+
+            if (line.length === 0 || BLOCK_START_RE.test(line) || /\\$/.test(line) || line.includes('|') || blockTokens.length !== 3 || blockTokens[1]!.type !== 'inline') {
                 continue;
             }
 
@@ -174,51 +176,147 @@ const spansOf = (source: string): string[] => buildMarkdownSpans(source).map(spa
 const kindsOf = (source: string): string[] => buildMarkdownEditorModel(source).lines.map(line => line.kind);
 
 describe('block structure', () => {
-    test('ATX and setext headings', () => {
+    test('ATX and setext headings, including multi-line setext content', () => {
         expect(spansOf('# One #\n## Two *x*\nThree\n=====\nFour\n---')).toEqual(['heading:"One"@1', 'heading:"Two *x*"@2', 'italic:"x"', 'heading:"Three"@1', 'heading:"Four"@2']);
         expect(kindsOf('#NoHeading\n####### seven')).toEqual(['paragraph', 'paragraph']);
+        expect(kindsOf('Line one\nline two\n---')).toEqual(['setext-text', 'setext-text', 'setext-underline']);
+        expect(spansOf('Line one\nline two\n---')).toEqual(['heading:"Line one\\nline two"@2']);
     });
 
     test('thematic breaks versus setext underlines and lists', () => {
         expect(kindsOf('text\n---\n\n---\n- - -\n* * *')).toEqual(['setext-text', 'setext-underline', 'blank', 'thematic-break', 'thematic-break', 'thematic-break']);
     });
 
-    test('lists keep their marker, indentation and order', () => {
-        expect(buildMarkdownSpans('- a\n  1. b\n3) c').filter(span => span.type === 'list-item').map(span => [span.level, span.ordered])).toEqual([
+    test('lists are containers with their marker, column and order', () => {
+        const items = buildMarkdownSpans('- a\n  1. b\n3) c').filter(span => span.type === 'list-item');
+
+        expect(items.map(span => [span.level, span.ordered])).toEqual([
             [0, false],
             [2, true],
             [0, true],
         ]);
+        expect(buildMarkdownEditorModel('- a\n  continued\n1. b').lines.map(line => line.listType)).toEqual(['bullet', 'bullet', 'ordered']);
     });
 
-    test('blockquotes nest and keep inner blocks', () => {
-        const model = buildMarkdownEditorModel('> a\n> > - b\n> # c');
+    test('a list cannot interrupt a paragraph unless markdown-it allows it', () => {
+        expect(buildMarkdownEditorModel('para\n2. two *x*').lines.map(line => line.listType)).toEqual([null, null]);
+        expect(buildMarkdownEditorModel('para\n1. one').lines.map(line => line.listType)).toEqual([null, 'ordered']);
+    });
 
-        expect(model.lines.map(line => [line.kind, line.quoteDepth])).toEqual([
-            ['paragraph', 1],
-            ['list-item', 2],
-            ['heading', 1],
+    test('blockquotes nest, keep inner blocks and lazy lines', () => {
+        const model = buildMarkdownEditorModel('> a\n> > - b\n> # c\nlazy');
+
+        expect(model.lines.map(line => [line.kind, line.quoteDepth, line.listType])).toEqual([
+            ['paragraph', 1, null],
+            ['paragraph', 2, 'bullet'],
+            ['heading', 1, null],
+            ['paragraph', 0, null],
         ]);
+        expect(spansOf('> a\n> > b').filter(span => span.startsWith('quote-marker'))).toHaveLength(3);
     });
 
-    test('fenced code stays literal, including CRLF and unclosed fences', () => {
+    test('fences inside blockquotes and list items stay code', () => {
+        expect(kindsOf('> ```\n> # not a heading\n> *not em*\n> ```\nafter')).toEqual(['fence-open', 'fence-body', 'fence-body', 'fence-close', 'paragraph']);
+        expect(kindsOf('- a\n  - b\n    ```\n    code *x*\n    ```')).toEqual(['paragraph', 'paragraph', 'fence-open', 'fence-body', 'fence-close']);
+        expect(kindsOf('- item\n  ```js\n  code\n- next *x*\n\nafter *y*')).toEqual(['paragraph', 'fence-open', 'fence-body', 'paragraph', 'blank', 'paragraph']);
+    });
+
+    test('fenced code stays literal, including CRLF, lone CR and unclosed fences', () => {
         expect(kindsOf('```js\na *b*\n```\nafter')).toEqual(['fence-open', 'fence-body', 'fence-close', 'paragraph']);
         expect(kindsOf('~~~\r\n**x**\r\n~~~\r\n')).toEqual(['fence-open', 'fence-body', 'fence-close', 'blank']);
+        expect(kindsOf('# a\rb *c*')).toEqual(['heading', 'paragraph']);
         expect(kindsOf('````\n```\nstill code')).toEqual(['fence-open', 'fence-body', 'fence-body']);
         expect(spansOf('```\na_b\n```')).toEqual(['code-block:"a_b\\n"']);
     });
 
-    test('indented code needs a blank line before it and is not a list continuation', () => {
+    test('indented code follows markdown-it, also after headings and inside quotes', () => {
         expect(kindsOf('para\n    not code\n\n    code *x*')).toEqual(['paragraph', 'paragraph', 'blank', 'indented-code']);
-        expect(kindsOf('- item\n\n    continuation')).toEqual(['list-item', 'blank', 'paragraph']);
+        expect(kindsOf('# Title\n    code *x*')).toEqual(['heading', 'indented-code']);
+        expect(kindsOf('> q\n>\n>     code *x*')).toEqual(['paragraph', 'blank', 'indented-code']);
+        expect(kindsOf('- item\n\n    continuation')).toEqual(['paragraph', 'blank', 'paragraph']);
     });
 
-    test('tables follow markdown-it: header and delimiter column counts, escaped pipes, termination', () => {
+    test('emphasis spans soft line breaks like the renderer', () => {
+        expect(spansOf('*a\nb*')).toEqual(['italic:"a\\nb"']);
+        expect(buildMarkdownEditorModel('*a\nb*').lines.map(line => line.parsed.runs.map(run => [run.text, run.styleKey]))).toEqual([
+            [
+                ['*', 'syntax'],
+                ['a', 'italic'],
+            ],
+            [
+                ['b', 'italic'],
+                ['*', 'syntax'],
+            ],
+        ]);
+    });
+
+    test('tables follow markdown-it: column counts, escaped pipes, dropped cells, termination', () => {
         expect(kindsOf('| a | b |\n|---|:-:|\n| 1 | 2 |\nmore\n\nafter')).toEqual(['table-header', 'table-delimiter', 'table-row', 'table-row', 'blank', 'paragraph']);
         expect(kindsOf('a | b\n--- | ---\n1 | 2\n# heading')).toEqual(['table-header', 'table-delimiter', 'table-row', 'heading']);
         expect(kindsOf('| a | b |\n|---|\n')).toEqual(['paragraph', 'paragraph', 'blank']);
-        expect(kindsOf('|\n---')).toEqual(['setext-text', 'setext-underline']);
-        expect(spansOf('| x \\| y | `c` |\n|---|---|').filter(span => span.startsWith('table-'))).toEqual(['table-pipe:""', 'table-header-cell:"x \\\\| y"', 'table-pipe:""', 'table-header-cell:"`c`"', 'table-pipe:""', 'table-delimiter:""']);
+        expect(kindsOf('- item\n| a | b |\n|---|---|')).toEqual(['paragraph', 'paragraph', 'paragraph']);
+        expect(spansOf('| `x\\|y` | a\\\\|*b* |\n|---|---|').filter(span => /^(inline-code|italic|escape)/.test(span))).toEqual(['inline-code:"x\\\\|y"', 'escape:"|"', 'escape:"|"', 'escape:"|"', 'italic:"b"']);
+        expect(spansOf('| a |\n|---|\n| 1 | dropped |').filter(span => span.startsWith('table-extra-cell'))).toEqual(['table-extra-cell:""']);
+    });
+
+    test('reference links resolve against definitions in the document', () => {
+        expect(spansOf('see [docs] and [x][d]\n\n[docs]: https://a.io\n[d]: /x').filter(span => /^(link|reference)/.test(span))).toEqual(['link:"docs"', 'link:"x"', 'reference-definition:""', 'reference-definition:""']);
+        expect(spansOf('see [docs]').filter(span => span.startsWith('link'))).toEqual([]);
+    });
+
+    test('entities report the text the renderer shows', () => {
+        expect(buildMarkdownSpans('a &amp; b &#35; c').map(span => [span.type, span.replacement])).toEqual([
+            ['entity', '&'],
+            ['entity', '#'],
+        ]);
+    });
+
+    test('a markdown-it instance with block plugins decides the structure', () => {
+        const container = (md: MarkdownIt): void => {
+            md.block.ruler.before('fence', 'note', (state, startLine, endLine, silent) => {
+                const line = state.src.slice(state.bMarks[startLine]! + state.tShift[startLine]!, state.eMarks[startLine]);
+
+                if (line !== ':::') {
+                    return false;
+                }
+
+                if (silent) {
+                    return true;
+                }
+
+                let next = startLine + 1;
+
+                while (next < endLine && state.src.slice(state.bMarks[next]! + state.tShift[next]!, state.eMarks[next]) !== ':::') {
+                    next += 1;
+                }
+
+                const open = state.push('note_open', 'div', 1);
+
+                open.map = [startLine, next + 1];
+                state.md.block.tokenize(state, startLine + 1, next);
+                state.push('note_close', 'div', -1);
+                state.line = next + 1;
+
+                return true;
+            });
+        };
+
+        expect(buildMarkdownEditorModel(':::\n**x**\n:::', {markdownit: new MarkdownIt().use(container)}).lines.map(line => line.kind)).toEqual(['container-marker', 'paragraph', 'container-marker']);
+    });
+
+    test('deep or unclosed nesting does not exhaust the stack', () => {
+        for (const source of ['['.repeat(20000) + ' x', '!['.repeat(20000), '[a'.repeat(20000), '> '.repeat(5000) + 'x', '- '.repeat(2000) + 'x']) {
+            expect(() => buildMarkdownSpans(source)).not.toThrow();
+        }
+    });
+
+    test('long lines stay linear', () => {
+        const line = '*a* '.repeat(10000);
+        const started = Date.now();
+
+        buildMarkdownEditorModel(line);
+
+        expect(Date.now() - started).toBeLessThan(2000);
     });
 
     test('multi-line blocks are reported once', () => {
@@ -227,6 +325,184 @@ describe('block structure', () => {
 
         expect(types.filter(type => type === 'table')).toHaveLength(1);
         expect(types.filter(type => type === 'code-block')).toHaveLength(1);
+    });
+});
+
+/** Visible non-whitespace characters with inline and block formats, as markdown-it renders a document. */
+const renderedDocument = (md: MarkdownIt, source: string): string[] => {
+    const out: string[] = [];
+    const block: string[] = [];
+    const emit = (text: string, formats: readonly string[]): void => {
+        for (const character of text) {
+            if (!/\s/.test(character)) {
+                out.push(`${character}:${[...formats].sort().join('|')}`);
+            }
+        }
+    };
+
+    for (const token of md.parse(source, {})) {
+        if (token.type === 'heading_open') {
+            block.push(token.tag);
+        } else if (token.type === 'blockquote_open') {
+            block.push('quote');
+        } else if (token.type === 'list_item_open') {
+            block.push('item');
+        } else if (token.type === 'th_open' || token.type === 'td_open') {
+            block.push(token.type.slice(0, 2));
+        } else if (token.type === 'heading_close' || token.type === 'blockquote_close' || token.type === 'list_item_close' || token.type === 'th_close' || token.type === 'td_close') {
+            block.pop();
+        } else if (token.type === 'fence' || token.type === 'code_block') {
+            emit(token.content, [...block, 'code-block']);
+        } else if (token.type === 'inline') {
+            const active: string[] = [];
+
+            for (const child of token.children ?? []) {
+                const format = FORMAT_BY_TAG[child.tag];
+
+                if (child.type === 'text') {
+                    emit(child.content, [...block, ...active]);
+                } else if (child.type === 'code_inline') {
+                    emit(child.content, [...block, ...active, 'inline-code']);
+                } else if (child.type === 'image') {
+                    emit((child.children ?? []).map(alt => (alt.type === 'text' || alt.type === 'code_inline' ? alt.content : '')).join(''), [...block, ...active, 'image']);
+                } else if (format && child.nesting === 1) {
+                    active.push(format);
+                } else if (format && child.nesting === -1) {
+                    active.splice(active.lastIndexOf(format), 1);
+                }
+            }
+        }
+    }
+
+    return out;
+};
+
+const BLOCK_FORMATS: Partial<Record<MarkdownSpanType, string>> = {blockquote: 'quote', 'code-block': 'code-block', 'list-item': 'item', 'table-cell': 'td', 'table-header-cell': 'th'};
+
+/** The same view built from the editor's spans: everything outside markers, with the formats of enclosing spans. */
+const spannedDocument = (source: string): string[] => {
+    const spans = buildMarkdownSpans(source);
+    const hidden = new Uint8Array(source.length);
+    const formats: string[][] = Array.from({length: source.length}, () => []);
+    const replacements = new Map<number, string>();
+
+    const images = spans.filter(span => span.type === 'image');
+    const insideAlt = (span: MarkdownSpan): boolean => span.type !== 'image' && images.some(image => span.start >= image.contentStart && span.end <= image.contentEnd);
+
+    for (const span of spans) {
+        hidden.fill(1, span.start, span.contentStart);
+        hidden.fill(1, span.contentEnd, span.end);
+
+        if (insideAlt(span)) {
+            // markdown-it shows an image's alt text without the formatting inside it.
+            continue;
+        }
+
+        if (span.type === 'entity') {
+            hidden.fill(1, span.start, span.end);
+            replacements.set(span.start, span.replacement ?? '');
+        }
+
+        const format = span.type === 'heading' ? `h${span.level}` : (CONTENT_FORMATS[span.type] ?? BLOCK_FORMATS[span.type]);
+
+        if (format) {
+            for (let index = span.contentStart; index < span.contentEnd; index += 1) {
+                formats[index]!.push(format);
+            }
+        }
+    }
+
+    const out: string[] = [];
+
+    for (let index = 0; index < source.length; index += 1) {
+        const code = source.charCodeAt(index);
+        const pair = code >= 0xd800 && code <= 0xdbff && index + 1 < source.length;
+        const character = pair ? source.slice(index, index + 2) : source[index]!;
+        const key = [...formats[index]!].sort().join('|');
+
+        if (replacements.has(index)) {
+            for (const character of replacements.get(index)!) {
+                if (!/\s/.test(character)) {
+                    out.push(`${character}:${key}`);
+                }
+            }
+        }
+
+        if (!hidden[index] && !/\s/.test(character)) {
+            out.push(`${character}:${key}`);
+        }
+
+        if (pair) {
+            index += 1;
+        }
+    }
+
+    return out;
+};
+
+
+describe('document parity with markdown-it', () => {
+    test('random documents show the same characters with the same inline and block formats', () => {
+        const random = createRandom(2026);
+        const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
+        const words = ['a', 'b', 'my_var', '2 * 3', '*x*', '**y**', '_z_', '`c`', '~~s~~', '[l](u)', '![i](p)', '<https://a.b>', '\\*', '&amp;', 'é', '😀', '*', '_', '`', '[', ']'];
+        const inline = (): string => Array.from({length: 1 + Math.floor(random() * 5)}, () => pick(words)).join(pick([' ', ' ', '']));
+        const leaf = (): string[] => {
+            switch (Math.floor(random() * 9)) {
+                case 0:
+                    return [`${'#'.repeat(1 + Math.floor(random() * 3))} ${inline()}`];
+                case 1:
+                    return [inline(), pick(['===', '---'])];
+                case 2:
+                    return ['```', inline(), inline(), '```'];
+                case 3:
+                    return ['| h1 | h2 |', '|---|---|', `| ${inline().replace(/\|/g, '')} | ${inline().replace(/\|/g, '')} |`];
+                case 4:
+                    return ['', `    ${inline()}`];
+                case 5:
+                    return ['[ref]: https://x.y', `see [ref] ${inline()}`];
+                default:
+                    return Array.from({length: 1 + Math.floor(random() * 3)}, inline);
+            }
+        };
+        const wrap = (lines: string[], depth: number): string[] => {
+            if (depth > 2 || random() < 0.4) {
+                return lines;
+            }
+
+            const container = Math.floor(random() * 3);
+
+            if (container === 0) {
+                return wrap(lines, depth + 1).map(line => (random() < 0.9 || line === '' ? `> ${line}` : line));
+            }
+
+            const marker = container === 1 ? pick(['-', '*', '+']) : `${1 + Math.floor(random() * 3)}.`;
+            const inner = wrap(lines, depth + 1);
+
+            return inner.map((line, index) => (index === 0 ? `${marker} ${line}` : line === '' ? '' : `${' '.repeat(marker.length + 1)}${line}`));
+        };
+        const md = new MarkdownIt();
+        const failures: string[] = [];
+
+        for (let run = 0; run < 1500; run += 1) {
+            const blocks = Array.from({length: 1 + Math.floor(random() * 4)}, () => wrap(leaf(), 0).join('\n'));
+            const source = blocks.join(pick(['\n\n', '\n']));
+
+            if (source.includes('[ref]') && !source.includes('[ref]:')) {
+                continue;
+            }
+
+            const expected = renderedDocument(md, source);
+            const actual = spannedDocument(source);
+
+            if (expected.join(' ') !== actual.join(' ')) {
+                const index = expected.findIndex((value, position) => value !== actual[position]);
+
+                failures.push(`${JSON.stringify(source)}\n  first difference at ${index}: renderer ${expected[index]} editor ${actual[index]}`);
+            }
+        }
+
+        expect(failures.slice(0, 5)).toEqual([]);
     });
 });
 

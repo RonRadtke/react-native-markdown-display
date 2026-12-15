@@ -30,7 +30,6 @@ Markdown remains the source of truth. The renderer already present in this repo 
 
 Not included yet:
 
-- live attributed styling inside the input
 - native iOS/Android attributed text bridges
 - image or file support
 - advanced table editing UI
@@ -75,17 +74,28 @@ that the cost per keystroke grew with the document (backspace was quadratic).
 With display equal to source none of that machinery is needed; selection,
 commands and shortcuts are shared with plain mode unchanged.
 
-- `utils/markdownSpans.ts` is the parser. Lines are classified with cheap
-  regular expressions in markdown-it's block rule order (tables before
-  fences, setext before thematic breaks, the blockquote terminators ending a
-  table), then each line is parsed once and cached by text and block context.
-  The inline parser ports markdown-it's `StateInline` behaviour that affects
+- `utils/markdownSpans.ts` is the parser. markdown-it's own block parser
+  (`md.block.parse`, the renderer's instance when one is passed) decides the
+  structure: containers (blockquotes, list items, plugin containers) are
+  marked on the lines their token maps cover, and every leaf block
+  (paragraph, heading, fence, indented code, table, rule) is cut out with
+  its lines. Each line's container prefix (quote markers, the list marker on
+  an item's first line, the content indent on continuation lines, lazy lines)
+  is measured in nesting order. Each leaf is then inline-parsed once on a
+  virtual source that is exactly what markdown-it's inline parser sees (a
+  paragraph's lines joined by newlines, a table cell after `escapedSplit` and
+  trimming) and the spans are mapped back to source offsets. Leaf results are
+  cached by their text and prefixes, so a keystroke re-parses one block.
+- The inline parser ports the parts of markdown-it's `StateInline` that change
   the result: delimiter flanking, `balance_pairs` with the rule of three,
   strikethrough and the `ins` plugin, the backtick scan cache, `skipToken`
-  with its position cache, `parseLinkLabel` with nested-link rejection, link
-  destinations and titles via markdown-it's own helpers, autolinks and
-  entities. `__tests__/markdownSpans.test.ts` compares visible text and
-  formats with markdown-it on thousands of random lines.
+  with its position cache and `maxNesting` limit, `parseLinkLabel` with
+  nested-link rejection, inline and reference links through markdown-it's
+  helpers, autolinks, escapes and entities.
+- `__tests__/markdownSpans.test.ts` compares visible text and formats with
+  markdown-it on random lines, and on random documents with nested quotes,
+  lists, fences, tables, headings and reference definitions, including block
+  formats (heading level, quote and list depth, table cells, code).
 - The parser's output is a list of spans with marker and content ranges. It is
   the contract for other surfaces: a native add-on can draw the same spans
   with markers hidden, without a second parser.
@@ -93,20 +103,23 @@ commands and shortcuts are shared with plain mode unchanged.
   re-renders changed lines. A rejected edit cannot be reverted in place
   (children and `value` are mutually exclusive in React Native), so the input
   is recreated with the previous text.
-- Measured with the Hermes 0.12 CLI on a server CPU (not a phone): a keystroke
-  re-parses in about 1 ms at 20,000 characters and 4.6 ms at 100,000; the
-  hidden-marker version needed 54 ms (typing) and 96 ms (backspace) at
-  20,000 characters on the same machine. React reconciliation and the native
-  text update are not included.
+- Measured with the Hermes 0.12 CLI on a server CPU (not a phone), per
+  keystroke including the toolbar state: 1.4 ms at 2,000 characters, 4.3 ms
+  at 20,000 and about 25 ms at 100,000; markdown-it's block parse is most of
+  it (3.2 ms at 20,000). The hidden-marker version needed 54 ms (typing) and
+  96 ms (backspace) at 20,000 characters on the same machine. React
+  reconciliation and the native text update are not included. Incremental
+  block parsing is the next step if devices show a need.
 
 Known limitations:
 
 - iOS drops style-only updates in `RCTTextInputComponentView` while the text
   contains an emoji, a Korean keyboard or dictation is active, or IME text is
   marked. Styling may lag until the text changes; the value is unaffected.
-- Inline spans are matched per line, and reference links are not recognised.
 - The lone marker of an odd closing run (`~~x~~~`) is styled as content; the
   renderer moves it after the closing tag.
+- Inline plugins of a custom markdown-it instance are not styled; its block
+  plugins are.
 
 ## Design Principles
 
@@ -170,8 +183,7 @@ Responsibilities:
 
 ### Milestone 3
 
-- native live styling implementation
-- inline syntax highlighting while typing
+- native live styling with hidden markers (add-on package)
 - platform parity checks for selection edge cases
 
 ### Milestone 4

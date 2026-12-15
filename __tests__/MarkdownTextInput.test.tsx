@@ -508,4 +508,24 @@ describe('MarkdownTextInput', () => {
 
         jest.useRealTimers();
     });
+
+    test('keeps the caret after the list marker when the raw Enter caret arrives after a synchronous commit', () => {
+        const Parent = (): React.JSX.Element => {
+            const [value, setValue] = React.useState('- item');
+
+            return <MarkdownTextInput onChangeText={setValue} toolbarItems={[]} value={value} />;
+        };
+        let tree: renderer.ReactTestRenderer | undefined;
+
+        renderer.act(() => { tree = renderer.create(<Parent />); });
+
+        const input = (): renderer.ReactTestInstance => tree!.root.findByType(TextInput);
+
+        renderer.act(() => { input().props.onSelectionChange({nativeEvent: {selection: {start: 6, end: 6}}}); });
+        renderer.act(() => { input().props.onChangeText('- item\n'); });
+        renderer.act(() => { input().props.onSelectionChange({nativeEvent: {selection: {start: 7, end: 7}}}); });
+
+        expect(input().props.value).toBe('- item\n- ');
+        expect(input().props.selection).toEqual({start: 9, end: 9});
+    });
 });

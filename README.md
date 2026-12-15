@@ -88,7 +88,7 @@ export default function App(): React.JSX.Element {
 | ⏱️ Render actively streaming markdown text | `MarkdownStream` |
 | ⌨️ Add a markdown-aware text input | `MarkdownTextInput` |
 | 🧰 Ship an opinionated markdown composer with toolbar and preview | `MarkdownComposer` |
-| 🖋️ Edit markdown in a rich-text (WYSIWYG) surface with a plain-text toggle | `MarkdownEditor` |
+| 🖋️ Edit markdown styled in place (rich mode) with a plain-text toggle | `MarkdownEditor` |
 | 🔎 Preview an editor value with the same renderer | `MarkdownPreview` |
 
 ## 📝 Supported Markdown

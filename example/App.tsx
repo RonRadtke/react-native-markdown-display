@@ -499,6 +499,8 @@ function App(): React.JSX.Element {
                     <View style={[styles.composerShell, {backgroundColor: chrome.composerBg, borderTopColor: chrome.composerBorder}]}>
                         <View style={styles.composerCard}>
                             <MarkdownEditor
+                                colorScheme={colorScheme}
+                                markdownit={warningMarkdownIt}
                                 mode={editorMode}
                                 onChangeText={setDraft}
                                 onModeChange={setEditorMode}
@@ -508,6 +510,7 @@ function App(): React.JSX.Element {
                                         : 'Write a markdown message...'
                                 }
                                 toolbarItems={composerToolbarItems}
+                                underline
                                 value={draft}
                             />
                         </View>

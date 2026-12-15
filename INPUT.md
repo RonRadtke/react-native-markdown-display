@@ -578,6 +578,7 @@ export function Composer() {
 | `colorScheme` | `'light'` | Default palette of the rich styling: `'light'` or `'dark'` |
 | `formatStyles` | built-in | `TextStyle` overrides per style key, e.g. `{syntax: {color: '#999'}, heading1: {fontSize: 30}}` |
 | `underline` | `false` | Style `++text++` as underline; enable it when the renderer uses `createMarkdownIt({underline: true})` |
+| `markdownit` | `new MarkdownIt()` | Instance whose block rules decide the structure; pass the renderer's instance when it adds block plugins such as containers |
 | `richInputComponent` | `MarkdownStyledTextInput` | Input used in rich mode; a native add-on can plug in here |
 | `editorStyle` / `textStyle` / `containerStyle` | `undefined` | Styles for the input, its text and the outer container |
 | `resolveCommandPayload` | `undefined` | Async or sync payload resolver used before applying a command |
@@ -588,7 +589,7 @@ What rich mode guarantees:
 
 - The text in the input is always exactly `value`. Typing, pasting, autocorrect and IME composition change it like any `TextInput`; identifiers such as `my_var`, expressions such as `2 * 3 * 4`, paths, URLs and code are never rewritten.
 - Toolbar commands and Enter shortcuts behave the same in both modes, and the selection is kept when switching modes.
-- The styling follows the same rules as the renderer: the inline scanner is a port of markdown-it's (emphasis flanking, the rule of three, code spans, escapes, entities, links and images with markdown-it's destination rules, autolinks), and block rules follow markdown-it's order (tables, fences, setext headings, thematic breaks). Styling never affects the value.
+- The styling follows the renderer. Block structure (quotes, nested lists, fences, tables, headings, reference definitions, plugin containers) comes from markdown-it's own block parser. Inline content is parsed per block, across soft line breaks, by a port of markdown-it's inline rules: emphasis flanking and the rule of three, code spans, escapes, entities, links, images and reference links with markdown-it's destination rules, and autolinks. Styling never affects the value.
 
 ### Using the styled input elsewhere
 
@@ -602,14 +603,14 @@ Styling options can be passed as props or through `MarkdownStyledTextContext`.
 
 ### Spans for custom surfaces
 
-`buildMarkdownSpans(source, options)` returns the recognised structure as spans: `{type, start, contentStart, contentEnd, end, level?, ordered?}` in UTF-16 offsets of the source, where `[start, contentStart)` and `[contentEnd, end)` are markers and `[contentStart, contentEnd)` is the formatted content. This is the contract for any other surface that draws markdown source, for example a native editor that hides the markers. `buildMarkdownEditorModel` gives the same information per line with ready-made styled runs, and `getActiveCommandsAt` the toolbar state at an offset.
+`buildMarkdownSpans(source, options)` returns the recognised structure as spans: `{type, start, contentStart, contentEnd, end, level?, ordered?, replacement?}` in UTF-16 offsets of the source. `[start, contentStart)` and `[contentEnd, end)` are markers and `[contentStart, contentEnd)` is the formatted content. Multi-line structures (emphasis across a soft break, code blocks, tables, setext headings, list items, blockquotes) are one span each; every `>` is a `quote-marker`; an `entity` span carries the rendered text in `replacement`; `table-extra-cell` marks cells the renderer drops. This is the contract for any other surface that draws markdown source, for example a native editor that hides the markers. `buildMarkdownEditorModel` gives the same information per line with ready-made styled runs, and `getActiveCommandsAt` the toolbar state at an offset.
 
 ### Known limitations
 
 - On iOS, React Native drops style-only updates while the text contains an emoji, while a Korean keyboard or dictation is active, or during IME composition (`RCTTextInputComponentView` compares plain strings in those cases). Typing still reaches `value` correctly, but the styling of the current text may lag until the text changes again. Device validation: `doc/wysiwyg-device-checklist.md`.
-- Inline formatting is recognised per line; emphasis that CommonMark carries across a soft line break shows as plain text in the editor.
-- Reference-style links (`[text][ref]`) are not styled.
-- Like a controlled `TextInput`, the parent must commit `value` synchronously. A rejected edit recreates the native input to restore the text, which resets its undo history.
+- Styling is recomputed for the whole value on every change; the per-block caches keep a keystroke at about 1.4 ms for 2,000 characters and 4.3 ms for 20,000 characters (Hermes 0.12 on a server CPU; a phone is slower). Very long values (100,000 characters: about 25 ms) may need a plain-text mode.
+- The lone marker of an odd closing strikethrough run (`~~x~~~`) is styled as struck-through content; the renderer places it after the struck text.
+- Like a controlled `TextInput`, the parent must commit `value` synchronously. A rejected edit recreates the native input to restore the text, which resets its undo history. `defaultValue` is ignored.
 
 ## Current Editing Model
 

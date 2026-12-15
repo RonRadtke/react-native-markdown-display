@@ -9,7 +9,7 @@ import {applyMarkdownShortcut} from '../utils/shortcuts';
 import {normalizeSelection} from '../utils/selection';
 import {useCommittedValue} from '../utils/useCommittedValue';
 
-import type {MarkdownCommand, MarkdownManagedTextInputProps, MarkdownTextInputProps, MarkdownToolbarButtonItem, MarkdownToolbarCommandItem, MarkdownToolbarItem, MarkdownToolbarMenuItem} from '../types';
+import type {MarkdownCommand, MarkdownManagedTextInputProps, MarkdownSelection, MarkdownTextInputProps, MarkdownToolbarButtonItem, MarkdownToolbarCommandItem, MarkdownToolbarItem, MarkdownToolbarMenuItem} from '../types';
 
 const DEFAULT_TOOLBAR_ACCESSIBILITY_LABELS: Record<MarkdownCommand, string> = {bold: 'Bold', italic: 'Italic', underline: 'Underline', strikethrough: 'Strikethrough', 'inline-code': 'Inline code', 'heading-one': 'Heading one', 'heading-two': 'Heading two', 'heading-three': 'Heading three', blockquote: 'Block quote', 'bullet-list': 'Bullet list', 'ordered-list': 'Ordered list', 'code-block': 'Code block', link: 'Insert link', table: 'Insert table'};
 
@@ -44,12 +44,22 @@ const MarkdownTextInput = React.forwardRef<TextInput, MarkdownTextInputProps>(fu
     const [contentHeight, setContentHeight] = useState<number | null>(null);
     const [openMenuIndex, setOpenMenuIndex] = useState<number | null>(null);
     const pendingSelectionValueRef = useRef<string | null>(null);
+    // A shortcut replaces the raw Enter keystroke; a late native caret event for that keystroke is dropped once.
+    const staleSelectionRef = useRef<MarkdownSelection | null>(null);
 
     const normalizedSelection = useMemo(() => normalizeSelection(value, selection ?? internalSelection), [internalSelection, selection, value]);
     const disabled = textInputProps.editable === false || textInputProps.readOnly === true;
     const latest = useCommittedValue({disabled, normalizedSelection, onChangeText, onCommand, resolveCommandPayload, selection, value});
 
     const handleSelectionChange = (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>): void => {
+        const stale = staleSelectionRef.current;
+
+        staleSelectionRef.current = null;
+
+        if (stale && stale.start === event.nativeEvent.selection.start && stale.end === event.nativeEvent.selection.end) {
+            return;
+        }
+
         const pendingSelectionValue = pendingSelectionValueRef.current;
 
         if (pendingSelectionValue && pendingSelectionValue !== value) {
@@ -129,6 +139,10 @@ const MarkdownTextInput = React.forwardRef<TextInput, MarkdownTextInputProps>(fu
             const shortcutResult = applyMarkdownShortcut({nextValue, previousSelection: normalizedSelection, previousValue: value});
 
             if (shortcutResult) {
+                const rawCaret = normalizedSelection.start + 1;
+
+                staleSelectionRef.current = {end: rawCaret, start: rawCaret};
+
                 if (!selection) {
                     pendingSelectionValueRef.current = shortcutResult.value;
                     setInternalSelection(shortcutResult.selection);
@@ -139,6 +153,7 @@ const MarkdownTextInput = React.forwardRef<TextInput, MarkdownTextInputProps>(fu
             }
         }
 
+        staleSelectionRef.current = null;
         onChangeText(nextValue);
     };
 
