@@ -2,6 +2,7 @@ package com.ronradtke.markdownwysiwyg
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Paint
 import android.os.Build
 import android.text.DynamicLayout
 import android.text.Editable
@@ -11,10 +12,14 @@ import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.SpannedString
+import android.text.TextPaint
 import android.text.TextWatcher
+import android.text.style.LineHeightSpan
+import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.widget.AppCompatEditText
 import app.cash.paparazzi.DeviceConfig
@@ -220,6 +225,72 @@ class MdEditableTest {
         }
         log("span watcher moves inside the edit's report: $movesInReport of 60, stale layouts ${stale.size} ${stale.take(3)}")
         assertTrue("the scenario moved spans from inside the edit's report", movesInReport > 0)
+        assertEquals("stale layouts", listOf<String>(), stale)
+    }
+
+    /** A derived span whose last line gets extra descent: its layout depends on where it ends, as IconMarginSpan's does. */
+    class EndPadSpan : MdLayoutSpan(), LineHeightSpan {
+        override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
+            if (end >= (text as Spanned).getSpanEnd(this)) fm.descent += 40
+        }
+    }
+
+    /** The same as a span of another kind, whose reports the filter must forward whatever their shape. */
+    class ForeignEndPadSpan : MetricAffectingSpan(), LineHeightSpan {
+        override fun updateMeasureState(paint: TextPaint) {}
+        override fun updateDrawState(paint: TextPaint) {}
+        override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
+            if (end >= (text as Spanned).getSpanEnd(this)) fm.descent += 40
+        }
+    }
+
+    /** The layout of an EditText with [factory]'s Editable after [edit], against a fresh one; null when equal. */
+    private fun staleAfter(factory: Editable.Factory, text: String, widthPx: Int, span: Any, spanStart: Int, spanEnd: Int, flags: Int, edit: (Editable) -> Unit): String? {
+        val view = EditText(ctx)
+        view.setEditableFactory(factory)
+        view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        view.setText(text, TextView.BufferType.EDITABLE)
+        val editable = view.text!!
+        editable.setSpan(span, spanStart, spanEnd, flags)
+        relayout(view, widthPx)
+        edit(editable)
+        relayout(view, widthPx)
+        return ReflowCheck.difference(view.layout, ReflowCheck.fresh(view.layout, editable))
+    }
+
+    /**
+     * The filter's reasoning holds for spans whose layout follows the characters and paragraphs they cover. Each case here is
+     * a report it must forward because that reasoning does not cover it (found by an adversarial review with spans a test
+     * places; the decoration creates none of them), and two reports outside its shapes. The platform's Editable keeps every
+     * case exact; MdEditable must too.
+     */
+    @Test
+    fun reportsTheFilterCannotProveRedundantReachTheLayout() {
+        val pads = "alpha\nbravo\ncharlie delta\necho\n"
+        val p1 = "alpha beta gamma delta epsilon zeta eta theta iota kappa\n"
+        val p2 = "second paragraph here with several words to wrap\n"
+        val p3 = "third paragraph text that also wraps at narrow widths"
+        val p2Start = p1.length
+        val p3Start = p1.length + p2.length
+        class Case(val name: String, val text: String, val widthPx: Int, val span: () -> Any, val start: Int, val end: Int, val flags: Int, val edit: (Editable) -> Unit)
+        val ee = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        val cases = listOf(
+            Case("end-dependent span whose end a deletion from a paragraph start moves to that paragraph's start", pads, 1080, { EndPadSpan() }, 0, 15, ee) { it.delete(12, 18) },
+            Case("the same span, end cut by a replacement (no dropped shape)", pads, 1080, { EndPadSpan() }, 0, 15, ee) { it.replace(12, 18, "x") },
+            Case("the same deletion under a span of another kind", pads, 1080, { ForeignEndPadSpan() }, 0, 15, ee) { it.delete(12, 18) },
+            Case("WrapTogetherSpan from mid-paragraph, typing at its end", p1 + p2 + p3, 300, { MdLineHeightSpan(90) }, 10, p2Start, Spanned.SPAN_INCLUSIVE_INCLUSIVE) { it.insert(p2Start, "x") },
+            Case("WrapTogetherSpan from mid-paragraph enclosing an insert", p1 + p2 + p3, 300, { CollapsedLineSpan() }, 10, p2Start + 20, ee) { it.insert(p2Start + 6, "xyz") },
+            Case("WrapTogetherSpan from mid-paragraph shifted by an insert", p1 + p2 + p3, 300, { MdLineHeightSpan(90) }, p2Start + 10, p3Start + 12, ee) { it.insert(p2Start + 3, "xyz") },
+            Case("SPAN_PARAGRAPH span that the edit moves to the next paragraph boundary", "aa\nbb\ncc cc\ndd", 720, { MdLineHeightSpan(90) }, 3, 6, Spanned.SPAN_PARAGRAPH) { it.replace(1, 3, "X") },
+        )
+        val stale = ArrayList<String>()
+        for (case in cases) {
+            val platform = staleAfter(Editable.Factory.getInstance(), case.text, case.widthPx, case.span(), case.start, case.end, case.flags, case.edit)
+            assertNull("the platform's Editable keeps '${case.name}' exact", platform)
+            val md = staleAfter(MdEditable.Factory, case.text, case.widthPx, case.span(), case.start, case.end, case.flags, case.edit)
+            log("${case.name}: MdEditable ${md ?: "exact"}")
+            if (md != null) stale.add("${case.name}: $md")
+        }
         assertEquals("stale layouts", listOf<String>(), stale)
     }
 

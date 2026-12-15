@@ -55,13 +55,17 @@ What it proves:
 - `ReviewFixesTest`: regression tests of the review findings AND-1 to AND-7.
 - `MdEditableTest`: the view's `Editable` keeps DynamicLayout's watcher wrapped and invisible to the framework
   (`getSpans`, `getSpanStart`/`End`/`Flags`, `nextSpanTransition`, `removeSpan` across width changes, `setText` and
-  copies); on documents of 2k to 35k characters, with and without `lineHeight`, typing and deleting at the start, in
-  the middle and at the end, no span change of a layout span reaches `DynamicLayout` and a key reflows once (a control
-  with the platform's `Editable` counts 267 reflows for one key); and the regressions of the reflow filter's review
-  (a span watcher's move during an edit reaches the layout; a wrapper copied into another text stays inert).
+  copies); on documents of 2k to 35k characters, with and without `lineHeight`, typing at the start, in the middle and
+  at the end and deleting in the middle and at the end (40 configurations), no span change of a layout span reaches
+  `DynamicLayout` and a key reflows once per text change plus once per layout span the decoration adds or removes (a
+  control with the platform's `Editable` counts 267 reflows for one key); the regressions of the reflow filter's
+  reviews (a span watcher's move during an edit reaches the layout; a wrapper copied into another text stays inert);
+  and the reports the filter must forward because its reasoning does not cover them (spans a test places: an
+  end-dependent span, WrapTogetherSpans off paragraph boundaries, a SPAN_PARAGRAPH span, a span of another kind).
 - `ReflowOracleTest`: after each of 2,511 random operations the view's layout equals a fresh layout of its text, with
   the view's `Editable` and with the platform's; a control run that hides span moves from the layout must be caught.
-- `KeystrokeProfileTest` only measures and logs where a keystroke's time goes (no assertions).
+- `KeystrokeProfileTest` only measures and logs where a keystroke's time goes, and what a key costs by caret position
+  with the view's `Editable` and with the platform's, in the same run (no assertions).
 
 What it does not prove:
 
@@ -88,7 +92,7 @@ cd android
 ANDROID_HOME=/path/to/android-sdk gradle --offline --max-workers=1 :prose:testDebugUnitTest
 ```
 
-Expected: 25 tests, all `PASSED`, among the output `ADDON[jvm] planner fixtures: 348 checked, 0 mismatches []` and
+Expected: 26 tests, all `PASSED`, among the output `ADDON[jvm] planner fixtures: 348 checked, 0 mismatches []` and
 `ADDON[layoutlib][sdk=36] invariant: violations=0 [] ...`. Gradle skips the test task while neither the sources, the
 fixtures nor the corpus changed; add `--rerun` to the task to run it anyway. About 1.5 minutes here (4 cores, filled
 Gradle cache), nearly all of it in the tests; the reveal-invariant test and the reflow oracle take about 30 seconds

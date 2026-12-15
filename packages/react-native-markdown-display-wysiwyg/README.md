@@ -17,7 +17,7 @@ It implements the core's `MarkdownInputComponent`, so it plugs into `MarkdownEdi
 | iOS registration (`codegenConfig.ios`) | React Native 0.84.1's app codegen maps `MarkdownProseView` to `MDWProseComponentView` (`__tests__/iosRegistration.test.ts` runs that generator). |
 | iOS decoration core (`ios/MDWDecorationCore.cpp`, plain C++) | Compiled with g++ (ASan/UBSan) and clang++ on Linux; matches all 348 planner fixtures and 1.4 million further checks (`native-tests/ios-core`). |
 | iOS view (`UITextView`, TextKit 1, Fabric glue) | Syntax-checked against hand-written UIKit and React stubs only. Never compiled with the iOS SDK, never run. UNVERIFIED. |
-| Android view logic (`EditText`, its `Editable`, spans, planner, input connection) | Compiled and run on real Android framework code (layoutlib, API 36) on a desktop JVM: planner fixtures exact; reveal invariant held over 108,066 edit operations on 7 input paths (the hardware delete key only through a stand-in, as layoutlib has no key map); one reflow per keystroke, with the layout equal to a fresh one after 2,511 random operations (`native-tests/android`). Never run on a device. |
+| Android view logic (`EditText`, its `Editable`, spans, planner, input connection) | Compiled and run on real Android framework code (layoutlib, API 36) on a desktop JVM: planner fixtures exact; reveal invariant held over 108,066 edit operations on 7 input paths (the hardware delete key only through a stand-in, as layoutlib has no key map); one reflow per keystroke plus one per layout span the decoration adds or removes, with the layout equal to a fresh one after 2,511 random operations (`native-tests/android`). Never run on a device. |
 | Android `MarkdownProseViewManager.kt` | Not compiled: `react-android` could not be downloaded here. Checked against the React Native 0.84.1 sources by reading. UNVERIFIED. |
 | Fallback in Expo Go | Logic tested with a mocked `UIManager`; UNVERIFIED in a real Expo Go. |
 
@@ -127,7 +127,8 @@ if that fails too, it stays on the core's styled-source input.
   for Korean (skipping would leave the caret next to hidden markers). Whether that is harmless is a device gate.
 - **Android typing cost.** The platform's `Editable` makes a keystroke re-measure every layout-affecting span after
   the caret (364 ms in the middle of 35,000 characters on layoutlib). The view's own `Editable` (`MdEditable`) drops
-  those redundant notifications: one reflow per key, 4 to 9 ms at 35,000 characters on layoutlib, with the layout
+  those redundant notifications: one reflow per key (plus one per layout span the decoration adds or removes), 4 to 9 ms
+  at 35,000 characters on layoutlib, with the layout
   checked against a fresh one after 2,511 random operations (`native-tests/android`). With `lineHeight` set, a key still
   re-lays out the whole document once (52 to 72 ms at 35,000 characters, 14 to 17 ms at 10,000), because the line
   height is one span over the whole text. The view replaces AppCompat's emoji2 `Editable`; with EmojiCompat loaded

@@ -16,6 +16,7 @@ val plannerFixtures: File = file("../../../test-fixtures/planner-fixtures.json")
 val corpus: File = rootProject.file("../build/corpus/android").canonicalFile
 // Counts reflows of DynamicLayout in every test JVM (../reflow-agent); its counters jar lies beside it.
 val reflowAgent: File = rootProject.file("reflow-agent/build/libs/reflow-agent.jar")
+val reflowCounters: File = rootProject.file("reflow-agent/build/libs/reflow-counters.jar")
 
 android {
     namespace = "com.ronradtke.markdownwysiwyg"
@@ -43,6 +44,7 @@ android {
                 it.systemProperty("addon.corpus", corpus.path)
                 it.dependsOn(":reflow-agent:jar")
                 it.inputs.file(reflowAgent).withPropertyName("reflowAgent")
+                it.inputs.file(reflowCounters).withPropertyName("reflowCounters")
                 it.jvmArgs("-javaagent:" + reflowAgent.path)
                 it.maxHeapSize = "3g"
                 it.testLogging {

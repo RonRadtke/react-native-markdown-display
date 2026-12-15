@@ -7,13 +7,15 @@ import android.text.SpanWatcher
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.TextWatcher
+import android.text.style.WrapTogetherSpan
 import java.lang.ref.WeakReference
 
 /**
  * The Editable of the prose view. It wraps `DynamicLayout`'s ChangeWatcher, found by class name as androidx.emoji2's
  * `SpannableBuilder` does, and drops the span change notifications that only repeat, for a derived span ([MdSpan]), the
- * reflow the text change of an edit already made. Without it a keystroke costs O(layout spans after the caret): 320 ms
- * in the middle and 780 ms at the start of a 35k character document on layoutlib, against 6 and 10 ms with it.
+ * reflow the text change of an edit already made. Without it a keystroke reflows once per text change plus twice per
+ * layout-affecting span after the caret; with it, once per text change plus once per layout span the decoration adds or
+ * removes (`native-tests/android`, MdEditableTest).
  *
  * Why they are redundant: `SpannableStringBuilder.replace` moves every span first (`change`), then sends `onTextChanged`,
  * on which the ChangeWatcher reflows the paragraphs from the one containing the edit start to the one containing the end
@@ -33,8 +35,15 @@ import java.lang.ref.WeakReference
  * selection listener) makes it during an edit: `replace` moves spans only through the private `setSpan` without
  * notifications, so a notification sent while a public `setSpan` runs is never the edit's own report.
  *
+ * The reasoning holds for spans laid out by the characters and paragraphs they cover. Reports of spans it does not cover
+ * are forwarded too (an adversarial review found each with spans a test placed; the decoration creates none of them): an
+ * empty span, a SPAN_PARAGRAPH span, which `change` moves to the next paragraph boundary unannounced, a WrapTogetherSpan
+ * that does not start and end at paragraph boundaries, since DynamicLayout widens a reflow to its bounds without going
+ * back to a paragraph start, and a span whose end now closes a paragraph before the edit, since a span's height may
+ * depend on where it ends (as IconMarginSpan's does) and that line was not reflowed.
+ *
  * With the lineHeight prop every keystroke still reflows the whole document once: its span is a WrapTogetherSpan over the
- * whole text, so the text change reflow covers all of it (55 ms at 35k characters on layoutlib).
+ * whole text, so the text change reflow covers all of it.
  *
  * Replacing AppCompat's `EmojiEditableFactory` gives up emoji2's batching of EmojiSpan notifications (a performance
  * matter, only while EmojiCompat is loaded) and with it emoji2's full-document reflow at the end of each batch.
@@ -83,12 +92,23 @@ class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
     private fun redundant(what: Any?, ostart: Int, oend: Int, nstart: Int, nend: Int): Boolean {
         val current = edit ?: return false
         if (!current.changed || current.delta == 0 || what !is MdSpan || settingSpan > 0) return false
-        if (getSpanStart(what) != nstart || getSpanEnd(what) != nend) return false
+        if (getSpanStart(what) != nstart || getSpanEnd(what) != nend || !followsItsCoverage(what, nstart, nend)) return false
         val delta = current.delta
         if (nstart - ostart == delta && nend - oend == delta && nstart > current.newEnd) return true
         if (ostart != nstart || nstart > current.start) return false
+        if (nend - oend == delta && nend > current.newEnd) return true
         // An end at the new text's end is reported with the old end unknown (oend == nend): it lay in the replaced range.
-        return (nend - oend == delta && nend > current.newEnd) || (oend == nend && nend == current.newEnd)
+        // Unless it now closes a paragraph before the edit, whose last line the text change did not reflow.
+        return oend == nend && nend == current.newEnd && (nend > current.start || this[nend - 1] != '\n')
+    }
+
+    /** Whether [span] at [start, end) is laid out by what it covers alone, as the text change reflow sees it. */
+    private fun followsItsCoverage(span: MdSpan, start: Int, end: Int): Boolean {
+        // change() moves SPAN_PARAGRAPH spans to the next paragraph boundary without a notification; an empty span at a
+        // boundary is found by both paragraphs.
+        if (start == end || (getSpanFlags(span) and SPAN_PARAGRAPH) == SPAN_PARAGRAPH) return false
+        // DynamicLayout widens a reflow to a WrapTogetherSpan's bounds without going back to a paragraph start.
+        return span !is WrapTogetherSpan || ((start == 0 || this[start - 1] == '\n') && (end == length || this[end - 1] == '\n'))
     }
 
     private fun wrapperFor(watcher: Any): LayoutWatcher? = watchers.firstOrNull { it.watcher === watcher }

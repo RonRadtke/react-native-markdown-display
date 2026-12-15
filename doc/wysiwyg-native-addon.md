@@ -90,9 +90,10 @@ milliseconds per key; the times of one run, which vary up to 2x between runs, th
 
 How it was checked (`packages/.../native-tests/android`):
 
-- `MdEditableTest`: in 36 configurations (four document sizes, `lineHeight` on and off, typing and deleting at the
-  start, in the middle and at the end) no span change of a layout span reaches `DynamicLayout`, a key reflows exactly
-  once, and the layout equals a fresh one afterwards. The same test with the platform's `Editable` counts 267 reflows
+- `MdEditableTest`: in 40 configurations (four document sizes, `lineHeight` on and off; typing at the start, in the
+  middle and at the end, deleting in the middle and at the end) no span change of a layout span reaches
+  `DynamicLayout`, a key reflows once for its text change plus once per layout span the decoration adds or removes
+  (none did in these keystrokes), and the layout equals a fresh one afterwards. The same test with the platform's `Editable` counts 267 reflows
   for one key in the middle of 2,000 characters.
 - `ReflowOracleTest`: 2,511 random operations (edits, IME commits, deletes and compositions, edits at the end,
   `setValue`, selections, `lineHeight` toggles, width changes, `setText`, span moves by `setSpan` and from text
@@ -132,7 +133,7 @@ What remains:
 | Grid focus moves without the keyboard flickering; IME, Enter and Tab in cells on phones | UNVERIFIED (no devices) |
 | The Android planner port equals the JS planner | Verified: 348 of 348 fixtures |
 | No hidden character is removed by any edit at any caret (Android) | Verified on layoutlib for 7 input paths, 331 documents, 15,438 carets, 108,066 operations; real keyboards UNVERIFIED |
-| An Android keystroke reflows once and the layout stays exact (`MdEditable`) | Verified on layoutlib (API 36): 36 keystroke configurations, 2,511 random operations against a fresh layout; phones and other API levels UNVERIFIED |
+| An Android keystroke reflows once, plus once per layout span the decoration adds or removes, and the layout stays exact (`MdEditable`) | Verified on layoutlib (API 36): 40 keystroke configurations, 2,511 random operations against a fresh layout; phones and other API levels UNVERIFIED |
 | A keyboard that replaces a wider range than the word before the caret | UNVERIFIED; such a range holds a hidden marker at 1,791 of 12,553 measured carets |
 | The Android ViewManager compiles against `react-android` | UNVERIFIED (download blocked here) |
 | The iOS C++ core equals the JS planner | Verified: 348 fixtures plus 1.4 million checks |
