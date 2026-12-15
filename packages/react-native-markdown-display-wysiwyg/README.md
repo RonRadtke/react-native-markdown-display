@@ -17,7 +17,7 @@ It implements the core's `MarkdownInputComponent`, so it plugs into `MarkdownEdi
 | iOS registration (`codegenConfig.ios`) | React Native 0.84.1's app codegen maps `MarkdownProseView` to `MDWProseComponentView` (`__tests__/iosRegistration.test.ts` runs that generator). |
 | iOS decoration core (`ios/MDWDecorationCore.cpp`, plain C++) | Compiled with g++ (ASan/UBSan) and clang++ on Linux; matches all 348 planner fixtures and 1.4 million further checks (`native-tests/ios-core`). |
 | iOS view (`UITextView`, TextKit 1, Fabric glue) | Syntax-checked against hand-written UIKit and React stubs only. Never compiled with the iOS SDK, never run. UNVERIFIED. |
-| Android view logic (`EditText`, spans, planner, input connection) | Compiled and run on real Android framework code (layoutlib, API 36) on a desktop JVM: planner fixtures exact; reveal invariant held over 108,066 edit operations on 7 input paths (the hardware delete key only through a stand-in, as layoutlib has no key map) (`native-tests/android`). Never run on a device. |
+| Android view logic (`EditText`, its `Editable`, spans, planner, input connection) | Compiled and run on real Android framework code (layoutlib, API 36) on a desktop JVM: planner fixtures exact; reveal invariant held over 108,066 edit operations on 7 input paths (the hardware delete key only through a stand-in, as layoutlib has no key map); one reflow per keystroke, with the layout equal to a fresh one after 2,511 random operations (`native-tests/android`). Never run on a device. |
 | Android `MarkdownProseViewManager.kt` | Not compiled: `react-android` could not be downloaded here. Checked against the React Native 0.84.1 sources by reading. UNVERIFIED. |
 | Fallback in Expo Go | Logic tested with a mocked `UIManager`; UNVERIFIED in a real Expo Go. |
 
@@ -125,10 +125,14 @@ if that fails too, it stays on the core's styled-source input.
 - **Korean on iOS.** React Native's `TextInput` skips restyling for the `ko-KR` keyboard because setting the attributed
   string breaks its input. This view never sets the attributed string, it only changes attributes, and it does restyle
   for Korean (skipping would leave the caret next to hidden markers). Whether that is harmless is a device gate.
-- **Android typing cost grows with the document** (layoutlib on a desktop JVM, typing in the middle): 11.7 ms at 2,000,
-  30 ms at 5,000, 91 ms at 10,000 and 364 ms at 35,000 characters; typing at the end stays at 0.4 to 3.6 ms. A plain
-  `EditText` with the same spans costs the same: the framework re-measures every layout-affecting span an edit shifts.
-  Until that is solved, the device gate at 5,000 characters is expected to fail on Android.
+- **Android typing cost.** The platform's `Editable` makes a keystroke re-measure every layout-affecting span after
+  the caret (364 ms in the middle of 35,000 characters on layoutlib). The view's own `Editable` (`MdEditable`) drops
+  those redundant notifications: one reflow per key, 4 to 9 ms at 35,000 characters on layoutlib, with the layout
+  checked against a fresh one after 2,511 random operations (`native-tests/android`). With `lineHeight` set, a key still
+  re-lays out the whole document once (52 to 72 ms at 35,000 characters, 14 to 17 ms at 10,000), because the line
+  height is one span over the whole text. The view replaces AppCompat's emoji2 `Editable`; with EmojiCompat loaded
+  that changes how emoji spans are batched. Phones and API levels other than 36 are unverified
+  (`doc/wysiwyg-native-addon.md`, "Android typing cost").
 - **Selection race.** `setSelection` carries no event count (the design's `setSelection(start, end, eventCount)` needs
   both native ports to change), so a selection from JS that crosses a fast native edit can move the caret; JS only sends
   it when the selection prop differs from native's last selection.

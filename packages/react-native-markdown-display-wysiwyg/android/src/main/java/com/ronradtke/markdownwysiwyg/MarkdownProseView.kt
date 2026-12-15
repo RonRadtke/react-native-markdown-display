@@ -77,6 +77,8 @@ class MarkdownProseView(context: Context) : AppCompatEditText(context) {
     private var ready = false
 
     init {
+        // Replaces AppCompat's EmojiEditableFactory (installed by AppCompatEditText's constructor); recreates the empty text.
+        setEditableFactory(MdEditable.Factory)
         background = null
         setPadding(0, 0, 0, 0)
         gravity = Gravity.TOP or Gravity.START

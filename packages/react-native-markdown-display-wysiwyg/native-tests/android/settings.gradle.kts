@@ -12,4 +12,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "markdown-wysiwyg-native-tests"
-include(":prose")
+include(":prose", ":reflow-agent")

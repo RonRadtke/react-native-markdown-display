@@ -143,7 +143,7 @@ The `disabled` prop should prevent sending while the AI is still streaming.
 | Keyboard-avoiding in example chat | `KeyboardAvoidingView` so the composer stays above the soft keyboard |
 | Accessibility labels on toolbar | Each toolbar `Pressable` needs an `accessibilityLabel` |
 | `streaming` auto-scroll | `FlatList.scrollToEnd` triggered on each new token |
-| Native rich mode | Prototype in `packages/react-native-markdown-display-wysiwyg`; next are the device gates and the Android typing cost; see `doc/wysiwyg-native-addon.md` |
+| Native rich mode | Prototype in `packages/react-native-markdown-display-wysiwyg`; next are the device gates and, on Android, `lineHeight` on long documents (one whole-document reflow per key); see `doc/wysiwyg-native-addon.md` |
 
 ---
 

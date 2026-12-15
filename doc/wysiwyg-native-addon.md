@@ -41,7 +41,7 @@ UNVERIFIED. No part of this work has run on a phone or a simulator.
 | Table model | `src/lib/editor/utils/tableModel.ts` | Jest: 3,011 random tables equal markdown-it's grid; one random cell edit and one structural edit each re-parsed with 0 mismatches; 2,014 fixed-table cell edits with 0 failures (`__tests__/tableModel.test.ts`) |
 | Grid editor and island input | `MarkdownTableEditor`, `MarkdownIslandInput` | Jest (`MarkdownTableEditor.test.tsx`, `MarkdownIslandInput.test.tsx`, `MarkdownEditor.test.tsx`); react-native-web in Chromium: 23 and 12 end-to-end checks, run from a scratch harness that is not in the repository |
 | Add-on JS layer | `packages/.../src` | Jest: wire format, planner, reveal-invariant fuzz, codegen parser, `MarkdownWysiwygInput` against a mocked native view, iOS registration through React Native's own codegen |
-| Android view | `packages/.../android` | Layoutlib (Android framework code, API 36) on a desktop JVM: `packages/.../native-tests/android` |
+| Android view and its `Editable` | `packages/.../android` | Layoutlib (Android framework code, API 36) on a desktop JVM: `packages/.../native-tests/android` |
 | iOS decoration core | `packages/.../ios/MDWDecorationCore.cpp` | g++ with ASan/UBSan and clang++ on Linux: `packages/.../native-tests/ios-core` |
 | iOS view | `packages/.../ios/*.mm` | Syntax only, against hand-written stubs. Never compiled with the iOS SDK |
 
@@ -66,23 +66,61 @@ one with a regression test per finding. The review findings and how they were fi
   a long placeholder was clipped; restyling during dictation is now skipped as React Native's `TextInput` does. These
   iOS fixes are syntax-checked only.
 
-## Open problem: Android typing cost
+## Android typing cost
 
-Typing in the middle of a long document is slow on Android, and the framework causes it, not our code (layoutlib on a
-desktop JVM, a plain `EditText` with the same spans costs the same):
+Typing in a long document was slow on Android, and the platform caused it, not the decoration: a plain `EditText`
+with the same spans cost the same. `SpannableStringBuilder.replace` reports every span an edit moved after the text
+change, and `DynamicLayout`'s watcher reflows the old and the new range of each layout-affecting span once more, so a
+keystroke reflowed 1 + 2 x (layout spans after the caret) times: 673 reflows in the middle of 5,000 characters, 9,859
+at the start of 35,000 (counted with a java agent on layoutlib's framework classes).
 
-| Document | Typing in the middle | At the start | At the end |
-|---|---|---|---|
-| 2,000 characters | 11.7 ms | 23 ms | 0.4 ms |
-| 5,000 characters | 30 ms | 55 ms | 0.9 ms |
-| 10,000 characters | 91 ms | 157 ms | 1.2 ms |
-| 35,000 characters | 364 ms | 710 ms | 3.6 ms |
+`MdEditable` (`android/.../MdEditable.kt`) is now the view's `Editable`. It wraps that watcher, as
+`androidx.emoji2.text.SpannableBuilder` wraps it for its own purposes, and drops the reports that only repeat the
+reflow the text change already made: a derived span moved by exactly the length change after the new text, or one that
+encloses the edit and only grows or shrinks with it. Every other notification is forwarded, including every `setSpan`
+any callback makes during an edit. A keystroke now reflows once, wherever the caret is (layoutlib, desktop JVM,
+milliseconds per key; the times of one run, which vary up to 2x between runs, the reflow counts do not):
 
-Colour-only spans cost 2.2 ms at 35,000 characters; layout-affecting spans (bold, sizes, hidden markers) cause the
-cost. The likely mechanism is that every span an edit shifts notifies the layout, which then re-measures it.
-`androidx.emoji2.text.SpannableBuilder`, which AppCompat ships, wraps that same layout watcher for its own purposes,
-so there is a maintained precedent for filtering it. Whether a filter that ignores pure shifts keeps the layout exact
-is being tested against a fresh-layout oracle; see the commit that follows this document for the result.
+| Document | Start before | Middle before | Start now | Middle now | End now |
+|---|---|---|---|---|---|
+| 2,000 characters | 23 ms | 11.7 ms | 2.0 ms | 1.4 ms | 1.1 ms |
+| 5,000 characters | 55 ms | 30 ms | 5.3 ms | 4.5 ms | 0.9 ms |
+| 10,000 characters | 157 ms | 91 ms | 5.2 ms | 2.5 ms | 4.1 ms |
+| 35,000 characters | 710 ms | 364 ms | 9.1 ms | 6.3 ms | 4.0 ms |
+
+How it was checked (`packages/.../native-tests/android`):
+
+- `MdEditableTest`: in 36 configurations (four document sizes, `lineHeight` on and off, typing and deleting at the
+  start, in the middle and at the end) no span change of a layout span reaches `DynamicLayout`, a key reflows exactly
+  once, and the layout equals a fresh one afterwards. The same test with the platform's `Editable` counts 267 reflows
+  for one key in the middle of 2,000 characters.
+- `ReflowOracleTest`: 2,511 random operations (edits, IME commits, deletes and compositions, edits at the end,
+  `setValue`, selections, `lineHeight` toggles, width changes, `setText`, span moves by `setSpan` and from text
+  watchers); after each one the view's layout equals a fresh layout of its text: 0 differences with `MdEditable` and
+  with the platform's `Editable`. A control run that hides span moves from the layout finds 208 differences.
+- An adversarial review found three faults in the first version, each fixed with a regression test in
+  `MdEditableTest`: a `setSpan` that a span watcher makes during the edit's own report was dropped (layouts went stale
+  in 23 of 60 edits); `lineHeight` still forwarded the resize of its whole-text span (three whole-document reflows per
+  key); a wrapper copied into a `SpannedString` kept the source editable alive. A fourth was found when the result was
+  ported: at the very end of the text `SpannableStringBuilder` reports the `lineHeight` span with its old end unknown,
+  so typing there still cost three whole-document reflows; the filter now recognises that report too.
+- The reviewer's twin oracle compared the filtered view with a platform view under identical operations, including
+  RTL text, surrogate pairs, CRLF, undo and redo, handwriting insert mode, pixels, cursor and selection paths and
+  accessibility: no difference in 1,936 operations, and none in 1,152 operations in handwriting insert mode, run on
+  the filter before the end-of-text addition. It lives in the scratch harness of the experiment, not in the
+  repository.
+
+What remains:
+
+- **`lineHeight` stays O(document).** Its span is a `LineHeightSpan`, which the platform treats as a
+  `WrapTogetherSpan`, over the whole text, so the one reflow per key re-lays out everything: 52 to 72 ms per key at
+  35,000 characters, 14 to 17 ms at 10,000. One span per paragraph would bound it; the current design keeps one span so
+  collapsed lines stay collapsed (`ReviewFixesTest`, AND-3), so that is a design change, not a fix.
+- **emoji2:** replacing AppCompat's `EmojiEditableFactory` gives up emoji2's batching of EmojiSpan notifications while
+  EmojiCompat is loaded, and with it emoji2's full-document reflow at the end of each batch (from its bytecode;
+  EmojiCompat is not loaded on layoutlib).
+- **UNVERIFIED:** phones, API levels other than 36 (the code uses `getTextWatcherDepth`, public since API 23; the
+  minimum is 24), hardware-accelerated drawing at runtime, and behaviour with EmojiCompat loaded.
 
 ## Verified and unverified
 
@@ -93,6 +131,7 @@ is being tested against a fresh-layout oracle; see the commit that follows this 
 | Grid focus moves without the keyboard flickering; IME, Enter and Tab in cells on phones | UNVERIFIED (no devices) |
 | The Android planner port equals the JS planner | Verified: 348 of 348 fixtures |
 | No hidden character is removed by any edit at any caret (Android) | Verified on layoutlib for 7 input paths, 331 documents, 15,438 carets, 108,066 operations; real keyboards UNVERIFIED |
+| An Android keystroke reflows once and the layout stays exact (`MdEditable`) | Verified on layoutlib (API 36): 36 keystroke configurations, 2,511 random operations against a fresh layout; phones and other API levels UNVERIFIED |
 | A keyboard that replaces a wider range than the word before the caret | UNVERIFIED; such a range holds a hidden marker at 1,791 of 12,553 measured carets |
 | The Android ViewManager compiles against `react-android` | UNVERIFIED (download blocked here) |
 | The iOS C++ core equals the JS planner | Verified: 348 fixtures plus 1.4 million checks |
@@ -115,5 +154,5 @@ checklist in `doc/wysiwyg-device-checklist.md`.
    parser models work; block plugins it does not model stay visible source.
 4. Combining the add-on with the grids: `richInputComponent` currently replaces the grid input, so tables stay styled
    source in the native view.
-5. Android performance, depending on the experiment above: a filtered editable, decoration limited to the visible
-   area, or a size limit with a fallback to styled source.
+5. Android with `lineHeight` on long documents (see "Android typing cost"): one line-height span per paragraph, a
+   size limit above which `lineHeight` is ignored, or accept the cost.

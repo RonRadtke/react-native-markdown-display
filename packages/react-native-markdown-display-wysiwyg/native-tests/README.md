@@ -31,13 +31,15 @@ documents come from fixed mulberry32 seeds.
 
 ## Android: `android/`
 
-A Gradle project with one module, `:prose`. It compiles the Kotlin files of `../android/src/main/java` where they lie,
+A Gradle project with two modules. `:prose` compiles the Kotlin files of `../android/src/main/java` where they lie,
 all except `MarkdownProseViewManager.kt`, and runs JUnit tests on layoutlib through Paparazzi 2.0.0-alpha05
-(layoutlib 16.2.1, SDK 36), with AGP 8.13.2 and Kotlin 2.3.0.
+(layoutlib 16.2.1, SDK 36), with AGP 8.13.2 and Kotlin 2.3.0. `:reflow-agent` builds a java agent (ASM 9.8) that every
+test JVM of `:prose` runs with: it counts `DynamicLayout.reflow` and the callbacks of `DynamicLayout`'s ChangeWatcher in
+layoutlib's framework classes, so tests can assert how often an edit re-lays out text.
 
 What it proves:
 
-- `MarkdownProseView.kt`, `ProseDecorator.kt`, `ProseSpans.kt`, `PlanDecorations.kt` and `MarkdownWire.kt` compile
+- `MarkdownProseView.kt`, `MdEditable.kt`, `ProseDecorator.kt`, `ProseSpans.kt`, `PlanDecorations.kt` and `MarkdownWire.kt` compile
   against compileSdk 36 and do not depend on React Native: the task `checkNoReactNativeImports` fails the build when
   one of them mentions `com.facebook`.
 - `PlannerAndWireTest`: the Kotlin planner reproduces every case of `../test-fixtures/planner-fixtures.json` exactly
@@ -51,6 +53,14 @@ What it proves:
   through local edits; boundary keys, events, paste and content size; a rendered sample is written to
   `android/out/render-sample.png`.
 - `ReviewFixesTest`: regression tests of the review findings AND-1 to AND-7.
+- `MdEditableTest`: the view's `Editable` keeps DynamicLayout's watcher wrapped and invisible to the framework
+  (`getSpans`, `getSpanStart`/`End`/`Flags`, `nextSpanTransition`, `removeSpan` across width changes, `setText` and
+  copies); on documents of 2k to 35k characters, with and without `lineHeight`, typing and deleting at the start, in
+  the middle and at the end, no span change of a layout span reaches `DynamicLayout` and a key reflows once (a control
+  with the platform's `Editable` counts 267 reflows for one key); and the regressions of the reflow filter's review
+  (a span watcher's move during an edit reaches the layout; a wrapper copied into another text stays inert).
+- `ReflowOracleTest`: after each of 2,511 random operations the view's layout equals a fresh layout of its text, with
+  the view's `Editable` and with the platform's; a control run that hides span moves from the layout must be caught.
 - `KeystrokeProfileTest` only measures and logs where a keystroke's time goes (no assertions).
 
 What it does not prove:
@@ -58,6 +68,8 @@ What it does not prove:
 - layoutlib is real Android framework code running on a desktop JVM, not a device or an emulator: no real keyboard or
   IME, no key character map (the DEL key path is driven through `BaseKeyListener`), no touch input, no hardware
   rendering, and other timing. All millisecond figures are desktop JVM figures, not phone figures.
+- Reflow counts and the layout oracle cover layoutlib's `DynamicLayout` and `SpannableStringBuilder` (API 36) only;
+  other API levels, EmojiCompat loaded and hardware-accelerated drawing are not exercised.
 - layoutlib lacks `android.view.inputmethod.InputConnectionWrapper`; `prose/src/test/java` has a test-only copy that
   forwards every call, as the platform class does.
 - `MarkdownProseViewManager.kt` is not compiled: react-android could not be downloaded where this was set up. The
@@ -76,7 +88,7 @@ cd android
 ANDROID_HOME=/path/to/android-sdk gradle --offline --max-workers=1 :prose:testDebugUnitTest
 ```
 
-Expected: 19 tests, all `PASSED`, among the output `ADDON[jvm] planner fixtures: 348 checked, 0 mismatches []` and
+Expected: 25 tests, all `PASSED`, among the output `ADDON[jvm] planner fixtures: 348 checked, 0 mismatches []` and
 `ADDON[layoutlib][sdk=36] invariant: violations=0 [] ...`. Gradle skips the test task while neither the sources, the
 fixtures nor the corpus changed; add `--rerun` to the task to run it anyway. About 2 minutes here (4 cores, filled
 Gradle cache), nearly all of it in the tests; the reveal-invariant test alone takes about 1 minute.
