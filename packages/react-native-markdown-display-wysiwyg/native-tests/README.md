@@ -90,8 +90,9 @@ ANDROID_HOME=/path/to/android-sdk gradle --offline --max-workers=1 :prose:testDe
 
 Expected: 25 tests, all `PASSED`, among the output `ADDON[jvm] planner fixtures: 348 checked, 0 mismatches []` and
 `ADDON[layoutlib][sdk=36] invariant: violations=0 [] ...`. Gradle skips the test task while neither the sources, the
-fixtures nor the corpus changed; add `--rerun` to the task to run it anyway. About 2 minutes here (4 cores, filled
-Gradle cache), nearly all of it in the tests; the reveal-invariant test alone takes about 1 minute.
+fixtures nor the corpus changed; add `--rerun` to the task to run it anyway. About 1.5 minutes here (4 cores, filled
+Gradle cache), nearly all of it in the tests; the reveal-invariant test and the reflow oracle take about 30 seconds
+each.
 
 ## iOS: `ios-core/`
 
