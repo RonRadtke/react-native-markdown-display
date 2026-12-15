@@ -1,6 +1,7 @@
 package com.ronradtke.markdownwysiwyg
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.os.Build
@@ -17,6 +18,7 @@ import android.text.TextWatcher
 import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
+import android.text.style.ReplacementSpan
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -244,6 +246,27 @@ class MdEditableTest {
         }
     }
 
+    /** A derived span that adds descent to the first line it covers: its layout depends on where it starts. */
+    class StartPadSpan : MdLayoutSpan(), LineHeightSpan {
+        override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
+            if (spanstartv == lineHeight) fm.descent += 30
+        }
+    }
+
+    /** A span of another kind whose height depends on its position in the text, as a position label's might. */
+    class PositionSpan : ReplacementSpan() {
+        override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            if (fm != null) {
+                paint.getFontMetricsInt(fm)
+                fm.descent += 10 * (start % 4)
+                fm.bottom = maxOf(fm.bottom, fm.descent)
+            }
+            return Math.round(paint.measureText(text, start, end))
+        }
+
+        override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {}
+    }
+
     /** The layout of an EditText with [factory]'s Editable after [edit], against a fresh one; null when equal. */
     private fun staleAfter(factory: Editable.Factory, text: String, widthPx: Int, span: Any, spanStart: Int, spanEnd: Int, flags: Int, edit: (Editable) -> Unit): String? {
         val view = EditText(ctx)
@@ -253,16 +276,20 @@ class MdEditableTest {
         val editable = view.text!!
         editable.setSpan(span, spanStart, spanEnd, flags)
         relayout(view, widthPx)
-        edit(editable)
+        try {
+            edit(editable)
+        } catch (error: RuntimeException) {
+            return "${error.javaClass.simpleName}: ${error.message}"
+        }
         relayout(view, widthPx)
         return ReflowCheck.difference(view.layout, ReflowCheck.fresh(view.layout, editable))
     }
 
     /**
      * The filter's reasoning holds for spans whose layout follows the characters and paragraphs they cover. Each case here is
-     * a report it must forward because that reasoning does not cover it (found by an adversarial review with spans a test
-     * places; the decoration creates none of them), and two reports outside its shapes. The platform's Editable keeps every
-     * case exact; MdEditable must too.
+     * a report it must forward because that reasoning does not cover it (found by adversarial reviews with spans a test
+     * places; the decoration creates none of them), or a report outside its shapes; each fails a mutant of the filter that
+     * drops it. The platform's Editable keeps every case exact; MdEditable must too.
      */
     @Test
     fun reportsTheFilterCannotProveRedundantReachTheLayout() {
@@ -274,14 +301,23 @@ class MdEditableTest {
         val p3Start = p1.length + p2.length
         class Case(val name: String, val text: String, val widthPx: Int, val span: () -> Any, val start: Int, val end: Int, val flags: Int, val edit: (Editable) -> Unit)
         val ee = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        val ii = Spanned.SPAN_INCLUSIVE_INCLUSIVE
+        val pars = p1 + p2 + p3
         val cases = listOf(
             Case("end-dependent span whose end a deletion from a paragraph start moves to that paragraph's start", pads, 1080, { EndPadSpan() }, 0, 15, ee) { it.delete(12, 18) },
             Case("the same span, end cut by a replacement (no dropped shape)", pads, 1080, { EndPadSpan() }, 0, 15, ee) { it.replace(12, 18, "x") },
             Case("the same deletion under a span of another kind", pads, 1080, { ForeignEndPadSpan() }, 0, 15, ee) { it.delete(12, 18) },
-            Case("WrapTogetherSpan from mid-paragraph, typing at its end", p1 + p2 + p3, 300, { MdLineHeightSpan(90) }, 10, p2Start, Spanned.SPAN_INCLUSIVE_INCLUSIVE) { it.insert(p2Start, "x") },
-            Case("WrapTogetherSpan from mid-paragraph enclosing an insert", p1 + p2 + p3, 300, { CollapsedLineSpan() }, 10, p2Start + 20, ee) { it.insert(p2Start + 6, "xyz") },
-            Case("WrapTogetherSpan from mid-paragraph shifted by an insert", p1 + p2 + p3, 300, { MdLineHeightSpan(90) }, p2Start + 10, p3Start + 12, ee) { it.insert(p2Start + 3, "xyz") },
+            Case("span of another kind whose height follows its position, shifted by an insert", "first paragraph\nsecond paragraph\nthird has a mark here", 720, { PositionSpan() }, 43, 47, ee) { it.insert(2, "y") },
+            Case("WrapTogetherSpan from mid-paragraph, typing at its end", pars, 300, { MdLineHeightSpan(90) }, 10, p2Start, ii) { it.insert(p2Start, "x") },
+            Case("WrapTogetherSpan from mid-paragraph enclosing an insert", pars, 300, { CollapsedLineSpan() }, 10, p2Start + 20, ee) { it.insert(p2Start + 6, "xyz") },
+            Case("WrapTogetherSpan from a paragraph start to mid-paragraph, enclosing an insert", pars, 300, { CollapsedLineSpan() }, 0, p2Start + 20, ee) { it.insert(6, "xyz") },
+            Case("the same with a line height span", pars, 300, { MdLineHeightSpan(90) }, 0, p2Start + 20, ee) { it.insert(6, "xyz") },
+            Case("WrapTogetherSpan from mid-paragraph to a paragraph end, enclosing an insert", pars, 300, { CollapsedLineSpan() }, 10, p3Start, ee) { it.insert(p2Start + 6, "xyz") },
+            Case("the same with a line height span", pars, 300, { MdLineHeightSpan(90) }, 10, p3Start, ee) { it.insert(p2Start + 6, "xyz") },
+            Case("inclusive span at the text start emptied by a deletion from 0", "abc\ndef", 720, { MdSizeSpan(1.5f) }, 0, 2, ii) { it.delete(0, 3) },
+            Case("the same with a WrapTogetherSpan", "abc\ndef", 720, { CollapsedLineSpan() }, 0, 2, ii) { it.delete(0, 3) },
             Case("SPAN_PARAGRAPH span that the edit moves to the next paragraph boundary", "aa\nbb\ncc cc\ndd", 720, { MdLineHeightSpan(90) }, 3, 6, Spanned.SPAN_PARAGRAPH) { it.replace(1, 3, "X") },
+            Case("start-dependent SPAN_PARAGRAPH span whose start the edit moves", "aa\nbb\ncc cc\ndd", 720, { StartPadSpan() }, 3, 12, Spanned.SPAN_PARAGRAPH) { it.replace(1, 3, "X") },
         )
         val stale = ArrayList<String>()
         for (case in cases) {

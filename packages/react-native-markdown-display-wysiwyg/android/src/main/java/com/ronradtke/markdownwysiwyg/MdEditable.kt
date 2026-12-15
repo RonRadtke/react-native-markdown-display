@@ -40,7 +40,10 @@ import java.lang.ref.WeakReference
  * empty span, a SPAN_PARAGRAPH span, which `change` moves to the next paragraph boundary unannounced, a WrapTogetherSpan
  * that does not start and end at paragraph boundaries, since DynamicLayout widens a reflow to its bounds without going
  * back to a paragraph start, and a span whose end now closes a paragraph before the edit, since a span's height may
- * depend on where it ends (as IconMarginSpan's does) and that line was not reflowed.
+ * depend on where it ends (as IconMarginSpan's does) and that line was not reflowed. Not covered, because only a scan of
+ * the whole text would find them: an empty LineHeightSpan or a WrapTogetherSpan off paragraph boundaries that the edit
+ * does not report. DynamicLayout's own text change reflow is wrong for them, and the platform ends up exact only when
+ * another span's report happens to reflow the same region.
  *
  * With the lineHeight prop every keystroke still reflows the whole document once: its span is a WrapTogetherSpan over the
  * whole text, so the text change reflow covers all of it.
@@ -105,7 +108,7 @@ class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
     /** Whether [span] at [start, end) is laid out by what it covers alone, as the text change reflow sees it. */
     private fun followsItsCoverage(span: MdSpan, start: Int, end: Int): Boolean {
         // change() moves SPAN_PARAGRAPH spans to the next paragraph boundary without a notification; an empty span at a
-        // boundary is found by both paragraphs.
+        // boundary is found by both paragraphs. A non-empty span also keeps the index reads below at 0 or above.
         if (start == end || (getSpanFlags(span) and SPAN_PARAGRAPH) == SPAN_PARAGRAPH) return false
         // DynamicLayout widens a reflow to a WrapTogetherSpan's bounds without going back to a paragraph start.
         return span !is WrapTogetherSpan || ((start == 0 || this[start - 1] == '\n') && (end == length || this[end - 1] == '\n'))
