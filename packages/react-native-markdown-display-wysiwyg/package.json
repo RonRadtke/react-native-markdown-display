@@ -1,0 +1,54 @@
+{
+    "name": "@ronradtke/react-native-markdown-display-wysiwyg",
+    "version": "0.1.0",
+    "description": "Native WYSIWYG markdown input for @ronradtke/react-native-markdown-display: the text stays markdown source, markers are hidden by layout except next to the caret.",
+    "main": "src/index.ts",
+    "types": "src/index.ts",
+    "react-native": "src/index.ts",
+    "source": "src/index.ts",
+    "files": [
+        "src",
+        "android",
+        "ios",
+        "*.podspec",
+        "README.md"
+    ],
+    "scripts": {
+        "fixtures": "tsc -p tsconfig.json --noEmit false --outDir .fixtures-build && node .fixtures-build/packages/react-native-markdown-display-wysiwyg/scripts/make-fixtures.js test-fixtures/planner-fixtures.json && node -e \"require('fs').rmSync('.fixtures-build', {recursive: true, force: true})\"",
+        "typecheck": "tsc -p tsconfig.json --noEmit"
+    },
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/RonRadtke/react-native-markdown-display.git",
+        "directory": "packages/react-native-markdown-display-wysiwyg"
+    },
+    "keywords": [
+        "react-native",
+        "markdown",
+        "wysiwyg",
+        "editor",
+        "fabric"
+    ],
+    "author": "Ron Radtke and maintainers of the original library",
+    "license": "MIT",
+    "peerDependencies": {
+        "@ronradtke/react-native-markdown-display": ">=9.1.0",
+        "react": "*",
+        "react-native": ">=0.82.0"
+    },
+    "codegenConfig": {
+        "name": "RNMarkdownWysiwygSpec",
+        "type": "components",
+        "jsSrcsDir": "src/native",
+        "android": {
+            "javaPackageName": "com.ronradtke.markdownwysiwyg"
+        },
+        "ios": {
+            "components": {
+                "MarkdownProseView": {
+                    "className": "MDWProseComponentView"
+                }
+            }
+        }
+    }
+}

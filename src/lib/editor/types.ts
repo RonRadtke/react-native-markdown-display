@@ -152,6 +152,36 @@ export type MarkdownStyledTextInputProps = MarkdownManagedTextInputProps & Markd
 
 export type MarkdownEditorMode = 'plaintext' | 'wysiwyg';
 
+export type MarkdownEditorTableEditing = 'source' | 'grid';
+
+/** Where the user leaves a table grid: before it (above) or after it (below). */
+export type MarkdownTableExitDirection = 'before' | 'after';
+
+export interface MarkdownTableEditorProps extends MarkdownStyledTextOptions {
+    /** Allows editing the cells and the table structure. Defaults to true. */
+    editable?: boolean | undefined;
+    /** Called when the cell input loses focus. */
+    onBlur?: TextInputProps['onBlur'];
+    /** Called with the whole markdown value after an edit; everything outside the edited rows is unchanged. */
+    onChangeText: (value: string) => void;
+    /** Renders an "Edit as markdown" button; called with a source offset inside the table (the selected cell). */
+    onEditAsMarkdown?: ((offset: number) => void) | undefined;
+    /** Called when Tab leaves the last cell. */
+    onExit?: ((direction: MarkdownTableExitDirection) => void) | undefined;
+    /** Called when the cell input gets focus. */
+    onFocus?: TextInputProps['onFocus'];
+    /** Selection changes of the cell input, in offsets of the whole value. */
+    onSelectionChange?: ((event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => void) | undefined;
+    /** Controlled selection in offsets of the whole value, for example after a toolbar command; applied to the live cell when it lies inside that cell. */
+    selection?: MarkdownSelection | undefined;
+    style?: StyleProp<ViewStyle> | undefined;
+    /** Index of the table among `findTables(value)`. */
+    tableIndex: number;
+    /** Text style of the cells. */
+    textStyle?: StyleProp<TextStyle> | undefined;
+    value: string;
+}
+
 export interface MarkdownEditorProps extends Omit<TextInputProps, 'children' | 'onChangeText' | 'onSelectionChange' | 'selection' | 'style' | 'value'>, MarkdownStyledTextOptions {
     containerStyle?: StyleProp<ViewStyle>;
     editorStyle?: StyleProp<TextStyle>;
@@ -164,6 +194,8 @@ export interface MarkdownEditorProps extends Omit<TextInputProps, 'children' | '
     resolveCommandPayload?: MarkdownCommandPayloadResolver;
     /** Input used in rich mode. Defaults to `MarkdownStyledTextInput`; native add-ons plug in here. */
     richInputComponent?: MarkdownInputComponent;
+    /** How rich mode edits tables: `'source'` (default) styles them in place, `'grid'` edits them as grids (`MarkdownIslandInput`). Ignored when `richInputComponent` is given. */
+    tableEditing?: MarkdownEditorTableEditing;
     /** Render a built-in plain-text/rich mode toggle. Defaults to true. */
     showModeToggle?: boolean;
     textStyle?: StyleProp<TextStyle>;

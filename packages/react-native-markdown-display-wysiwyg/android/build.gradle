@@ -1,0 +1,65 @@
+// Android library of the add-on: a Kotlin-only Fabric component. The app's React Native gradle plugin generates the
+// codegen glue (MarkdownProseViewManagerDelegate/Interface in Java, Props and EventEmitters in C++ built by the app's
+// autolinking) from `codegenConfig` in ../package.json; this library has no C++ of its own.
+buildscript {
+    ext.MarkdownWysiwyg = [
+        kotlinVersion: "2.1.20",
+        minSdkVersion: 24,
+        compileSdkVersion: 36
+    ]
+
+    ext.getExtOrDefault = { prop ->
+        return rootProject.ext.has(prop) ? rootProject.ext.get(prop) : MarkdownWysiwyg[prop]
+    }
+
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        classpath "com.android.tools.build:gradle:8.12.0"
+        // noinspection DifferentKotlinGradleVersion
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:${getExtOrDefault('kotlinVersion')}"
+    }
+}
+
+apply plugin: "com.android.library"
+
+// AGP 9 registers the `kotlin` extension itself; applying the Kotlin plugin on top of it fails.
+if (project.extensions.findByName("kotlin") == null) {
+    apply plugin: "kotlin-android"
+}
+
+apply plugin: "com.facebook.react"
+
+android {
+    namespace "com.ronradtke.markdownwysiwyg"
+
+    compileSdkVersion getExtOrDefault("compileSdkVersion")
+
+    defaultConfig {
+        minSdkVersion getExtOrDefault("minSdkVersion")
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+repositories {
+    google()
+    mavenCentral()
+}
+
+dependencies {
+    implementation "com.facebook.react:react-android"
+    implementation "androidx.appcompat:appcompat:1.7.0"
+}
+
+react {
+    jsRootDir = file("../src/native")
+    libraryName = "RNMarkdownWysiwygSpec"
+    codegenJavaPackageName = "com.ronradtke.markdownwysiwyg"
+}

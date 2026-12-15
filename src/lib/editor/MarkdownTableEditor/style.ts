@@ -1,0 +1,5 @@
+import {StyleSheet} from 'react-native';
+
+const styles = StyleSheet.create({action: {borderColor: '#D8E0E8', borderRadius: 6, borderWidth: 1, paddingHorizontal: 8, paddingVertical: 4}, actionDark: {borderColor: '#2F363D'}, actionDisabled: {opacity: 0.4}, actionText: {color: '#2B3137', fontSize: 13, fontWeight: '600'}, actionTextDark: {color: '#E4E7EB'}, actions: {flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6}, cell: {borderColor: '#D8E0E8', borderRightWidth: 1, justifyContent: 'center', minHeight: 36, paddingHorizontal: 8, paddingVertical: 6}, cellDark: {borderColor: '#2F363D'}, cellInput: {margin: 0, minHeight: 24, padding: 0}, cellSelected: {backgroundColor: '#EAF3FC'}, cellSelectedDark: {backgroundColor: '#22364A'}, grid: {borderColor: '#D8E0E8', borderLeftWidth: 1, borderTopWidth: 1}, gridDark: {borderColor: '#2F363D'}, header: {backgroundColor: '#F4F7FA'}, headerDark: {backgroundColor: '#24292F'}, row: {borderBottomWidth: 1, borderColor: '#D8E0E8', flexDirection: 'row'}, rowDark: {borderColor: '#2F363D'}});
+
+export default styles;

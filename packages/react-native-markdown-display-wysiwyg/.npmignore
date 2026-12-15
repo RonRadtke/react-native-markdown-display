@@ -1,0 +1,5 @@
+__tests__/
+test-fixtures/
+scripts/
+.fixtures-build/
+tsconfig.json

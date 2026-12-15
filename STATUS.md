@@ -44,6 +44,8 @@ This library serves a dual role in an AI chat interface (similar to Claude or Ch
 | `MarkdownEditor` (rich text mode) | Done in JS, device validation pending | Styled source: markers stay visible and muted, content styled in place; the text always equals `value`; structure from markdown-it's block parser, inline rules ported; see `doc/wysiwyg-device-checklist.md` |
 | `MarkdownStyledTextInput` | Same | The rich input, usable as `inputComponent` of `MarkdownTextInput` and `MarkdownComposer` |
 | `buildMarkdownSpans` | Done | Span contract (marker and content ranges) for custom and native surfaces |
+| Table grids (`tableEditing="grid"`) | Done in JS, device validation pending | `MarkdownIslandInput` splits the value at its tables; `MarkdownTableEditor` edits one cell at a time and writes back only that cell's source range; `findTables` and the table edit functions are exported |
+| Native WYSIWYG add-on | Prototype, never run on a device | `packages/react-native-markdown-display-wysiwyg`: own iOS and Android views that hide markers by layout; see `doc/wysiwyg-native-addon.md` for what is verified |
 
 ### Example App
 
@@ -56,14 +58,17 @@ This library serves a dual role in an AI chat interface (similar to Claude or Ch
 
 ---
 
-## Test Coverage (203 tests)
+## Test Coverage (277 core tests, 79 add-on tests)
 
 | Test file | Tests | What it covers |
 |---|---|---|
 | `editorCommands.test.ts` | 45 | Every `formatMarkdown` action: wrap, unwrap, toggle, edge cases |
 | `markdownSpans.test.ts` | 34 | Span parser: line and document parity with markdown-it (inline and block formats), invariants, block rules, nesting limits, toolbar state |
 | `MarkdownComposer.test.tsx` | 21 | Compact/expanded modes, prompts, preview |
-| `MarkdownEditor.test.tsx` | 21 | Modes, shared selection, commands, Enter continuation, toolbar highlighting |
+| `MarkdownEditor.test.tsx` | 27 | Modes, shared selection, commands, Enter continuation, toolbar highlighting, table grids |
+| `tableModel.test.ts` | 31 | Table model: grid parity with markdown-it by fuzz, cell and structural edits, TSV paste |
+| `MarkdownIslandInput.test.tsx` | 20 | Splitting at tables, splicing, whole-value selections, focus and keys, `maxLength`, ref |
+| `MarkdownTableEditor.test.tsx` | 17 | Live cell, escaping, Enter and Tab, paste, actions, selection, accessibility |
 | `MarkdownTextInput.test.tsx` | 17 | Component rendering, toolbar interaction, `onCommand` hook |
 | `sealIncompleteMarkdown.test.ts` | 16 | Fence detection: 3/4 backtick, tilde, language tags, mixed fences |
 | `MarkdownStyledTextInput.test.tsx` | 18 | Children equal the value, styles per key, palettes, rejection recovery, refs, use as `inputComponent` |
@@ -72,6 +77,10 @@ This library serves a dual role in an AI chat interface (similar to Claude or Ch
 | `Markdown.test.tsx` | 5 | Renderer smoke tests |
 | `accessibility.test.tsx` | 4 | Accessibility of rendered output |
 | `parser.test.ts` | 3 | Parser pipeline |
+
+The add-on package's own tests run in the same Jest run: planner (40), `MarkdownWysiwygInput` (16 and 3 for the
+fallback), wire format (8), reveal-invariant fuzz (5), planner fixtures (4), codegen spec (2), iOS registration (1).
+Its native code is tested outside Jest; see `packages/react-native-markdown-display-wysiwyg/native-tests`.
 
 ---
 
@@ -134,7 +143,7 @@ The `disabled` prop should prevent sending while the AI is still streaming.
 | Keyboard-avoiding in example chat | `KeyboardAvoidingView` so the composer stays above the soft keyboard |
 | Accessibility labels on toolbar | Each toolbar `Pressable` needs an `accessibilityLabel` |
 | `streaming` auto-scroll | `FlatList.scrollToEnd` triggered on each new token |
-| Native rich mode | Hidden markers and rendered blocks in a native add-on package; see `doc/markdown-editor-architecture.md` |
+| Native rich mode | Prototype in `packages/react-native-markdown-display-wysiwyg`; next are the device gates and the Android typing cost; see `doc/wysiwyg-native-addon.md` |
 
 ---
 

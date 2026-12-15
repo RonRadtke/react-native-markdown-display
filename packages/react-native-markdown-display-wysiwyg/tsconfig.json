@@ -1,0 +1,15 @@
+{
+    "extends": "../../tsconfig.json",
+    "compilerOptions": {
+        "rootDir": "../..",
+        "noEmit": true,
+        "declaration": false,
+        "declarationMap": false,
+        "sourceMap": false,
+        "paths": {
+            "@ronradtke/react-native-markdown-display": ["../../src/index.tsx"]
+        }
+    },
+    "include": ["src/**/*", "scripts/**/*", "../../src/types/**/*.d.ts"],
+    "exclude": ["node_modules"]
+}
