@@ -2,6 +2,7 @@ package com.ronradtke.markdownwysiwyg
 
 import android.content.Context
 import android.os.Build
+import android.text.Editable
 import android.text.Spannable
 import android.view.View
 import android.view.ViewGroup
@@ -126,11 +127,13 @@ class KeystrokeProfileTest {
     /** The prose view on the 35k document: typing at the start, in the middle and at the end. */
     @Test
     fun proseViewByCaretPosition() {
-        for (perf in Corpus.perf) {
+        // The view's own Editable (MdEditable) against the platform's, same documents, same run.
+        for ((editable, factory) in listOf("MdEditable" to null, "platform Editable" to Editable.Factory.getInstance())) for (perf in Corpus.perf) {
             val step = perf.steps[0]
             val results = ArrayList<String>()
             for ((label, caret) in listOf("start" to 0, "middle" to perf.offset, "end" to perf.text.length)) {
                 val view = MarkdownProseView(ctx)
+                if (factory != null) view.setEditableFactory(factory)
                 view.setInitialText(perf.text)
                 view.setSpansProp(step.spans)
                 view.setSpansHashProp(step.hash)
@@ -143,7 +146,7 @@ class KeystrokeProfileTest {
                 repeat(5) { ic.commitText("y", 1) }
                 results.add("$label ${"%.2f".format((System.nanoTime() - t0) / 1e6 / 5)} ms")
             }
-            log("prose view ${perf.text.length} chars, commitText avg by caret: $results")
+            log("prose view, $editable, ${perf.text.length} chars, commitText avg by caret: $results")
         }
     }
 }
