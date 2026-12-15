@@ -78,23 +78,27 @@ at the start of 35,000 (counted with a java agent on layoutlib's framework class
 `androidx.emoji2.text.SpannableBuilder` wraps it for its own purposes, and drops the reports that only repeat the
 reflow the text change already made: a derived span moved by exactly the length change after the new text, or one that
 encloses the edit and only grows or shrinks with it. Every other notification is forwarded, including every `setSpan`
-any callback makes during an edit. A keystroke now reflows once, wherever the caret is (layoutlib, desktop JVM,
-milliseconds per key; the times of one run, which vary up to 2x between runs, the reflow counts do not):
+any callback makes during an edit. A keystroke now reflows once for its text change, plus once per layout span the
+decoration adds or removes, wherever the caret is. Milliseconds per key on layoutlib (desktop JVM), measured by
+`KeystrokeProfileTest.proseViewByCaretPosition` with both `Editable`s in the same run, five keys after a warm-up key;
+each range spans two runs, one with each `Editable` measured first:
 
-| Document | Start before | Middle before | Start now | Middle now | End now |
+| Document | Platform `Editable`, start | Platform, middle | `MdEditable`, start | `MdEditable`, middle | At the end, both |
 |---|---|---|---|---|---|
-| 2,000 characters | 23 ms | 11.7 ms | 2.0 ms | 1.4 ms | 1.1 ms |
-| 5,000 characters | 55 ms | 30 ms | 5.3 ms | 4.5 ms | 0.9 ms |
-| 10,000 characters | 157 ms | 91 ms | 5.2 ms | 2.5 ms | 4.1 ms |
-| 35,000 characters | 710 ms | 364 ms | 9.1 ms | 6.3 ms | 4.0 ms |
+| 2,059 characters | 28 to 30 ms | 12 to 13 ms | 1.2 to 2.2 ms | 0.9 to 2.3 ms | 0.5 to 1.1 ms |
+| 4,943 characters | 74 to 90 ms | 29 to 38 ms | 1.8 to 3.1 ms | 1.5 to 1.9 ms | 1.0 to 1.4 ms |
+| 10,093 characters | 167 to 182 ms | 60 to 77 ms | 3.7 to 5.1 ms | 2.7 to 3.4 ms | 1.1 to 2.1 ms |
+| 35,019 characters | 728 to 737 ms | 310 to 349 ms | 13 to 15 ms | 7 to 10 ms | 3.6 to 9.2 ms |
+
+At the end of the text no span follows the caret, so both cost the same within the noise of these runs.
 
 How it was checked (`packages/.../native-tests/android`):
 
 - `MdEditableTest`: in 40 configurations (four document sizes, `lineHeight` on and off; typing at the start, in the
   middle and at the end, deleting in the middle and at the end) no span change of a layout span reaches
   `DynamicLayout`, a key reflows once for its text change plus once per layout span the decoration adds or removes
-  (none did in these keystrokes), and the layout equals a fresh one afterwards. The same test with the platform's `Editable` counts 267 reflows
-  for one key in the middle of 2,000 characters.
+  (none did in these keystrokes), and the layout equals a fresh one afterwards. The same test with the platform's
+  `Editable` counts 267 reflows for one key in the middle of 2,000 characters.
 - `ReflowOracleTest`: 2,511 random operations (edits, IME commits, deletes and compositions, edits at the end,
   `setValue`, selections, `lineHeight` toggles, width changes, `setText`, span moves by `setSpan` and from text
   watchers); after each one the view's layout equals a fresh layout of its text: 0 differences with `MdEditable` and
@@ -105,18 +109,28 @@ How it was checked (`packages/.../native-tests/android`):
   key); a wrapper copied into a `SpannedString` kept the source editable alive. A fourth was found when the result was
   ported: at the very end of the text `SpannableStringBuilder` reports the `lineHeight` span with its old end unknown,
   so typing there still cost three whole-document reflows; the filter now recognises that report too.
+- A second adversarial review attacked the ported filter with 49,509 operations. With the decoration's own spans no
+  layout went stale. With spans a test places it found three kinds the reasoning does not cover: WrapTogetherSpans off
+  paragraph boundaries, `SPAN_PARAGRAPH` spans that `change` moves unannounced, and spans whose height depends on where
+  they end (459 layouts stale only with `MdEditable`). The filter now forwards their reports, and those of empty spans
+  (`reportsTheFilterCannotProveRedundantReachTheLayout`, 14 cases); the same suite then leaves 5, all with shapes the
+  decoration cannot create (an empty line-height span at a paragraph boundary, a misaligned WrapTogetherSpan the edit
+  does not report) that the platform's own text-change reflow also lays out wrongly; the platform ends up exact there
+  only because another span's report happens to reflow the region. Mutation testing of the committed tests: 19 of 24
+  mutants of `MdEditable` fail them; the 5 that pass are argued equivalent (a defensive depth check, the position and
+  zero-length checks, and the start condition of the enclosing rule, whose drops left the layout exact in probes).
 - The reviewer's twin oracle compared the filtered view with a platform view under identical operations, including
   RTL text, surrogate pairs, CRLF, undo and redo, handwriting insert mode, pixels, cursor and selection paths and
   accessibility: no difference in 1,936 operations (164 of them appends at the end of the text, 46 `lineHeight`
-  toggles), and none in 1,152 operations in handwriting insert mode, rerun on the final filter. Its sensitivity
-  control finds 42 of 48 span additions hidden from the layout. It lives in the scratch harness of the experiment,
-  not in the repository.
+  toggles), and none in 1,152 operations in handwriting insert mode, rerun on the final filter, guards included. Its
+  sensitivity control finds 42 of 48 span additions hidden from the layout. It lives in the scratch harness of the
+  experiment, not in the repository.
 
 What remains:
 
 - **`lineHeight` stays O(document).** Its span is a `LineHeightSpan`, which the platform treats as a
-  `WrapTogetherSpan`, over the whole text, so the one reflow per key re-lays out everything: 52 to 72 ms per key at
-  35,000 characters, 14 to 17 ms at 10,000. One span per paragraph would bound it; the current design keeps one span so
+  `WrapTogetherSpan`, over the whole text, so the one reflow per key re-lays out everything: 45 to 72 ms per key at
+  35,000 characters, 14 to 22 ms at 10,000 (`MdEditableTest`, two runs). One span per paragraph would bound it; the current design keeps one span so
   collapsed lines stay collapsed (`ReviewFixesTest`, AND-3), so that is a design change, not a fix.
 - **emoji2:** replacing AppCompat's `EmojiEditableFactory` gives up emoji2's batching of EmojiSpan notifications while
   EmojiCompat is loaded, and with it emoji2's full-document reflow at the end of each batch (from its bytecode;

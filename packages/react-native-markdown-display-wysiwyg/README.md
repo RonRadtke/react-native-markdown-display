@@ -126,12 +126,11 @@ if that fails too, it stays on the core's styled-source input.
   string breaks its input. This view never sets the attributed string, it only changes attributes, and it does restyle
   for Korean (skipping would leave the caret next to hidden markers). Whether that is harmless is a device gate.
 - **Android typing cost.** The platform's `Editable` makes a keystroke re-measure every layout-affecting span after
-  the caret (364 ms in the middle of 35,000 characters on layoutlib). The view's own `Editable` (`MdEditable`) drops
-  those redundant notifications: one reflow per key (plus one per layout span the decoration adds or removes), 4 to 9 ms
-  at 35,000 characters on layoutlib, with the layout
-  checked against a fresh one after 2,511 random operations (`native-tests/android`). With `lineHeight` set, a key still
-  re-lays out the whole document once (52 to 72 ms at 35,000 characters, 14 to 17 ms at 10,000), because the line
-  height is one span over the whole text. The view replaces AppCompat's emoji2 `Editable`; with EmojiCompat loaded
+  the caret (310 to 350 ms in the middle and about 730 ms at the start of 35,000 characters on layoutlib). The view's
+  own `Editable` (`MdEditable`) drops those redundant notifications: one reflow per key, plus one per layout span the
+  decoration adds or removes, 7 to 15 ms at 35,000 characters, with the layout checked against a fresh one after 2,511
+  random operations (`native-tests/android`). With `lineHeight` set, a key still re-lays out the whole document once
+  (45 to 72 ms at 35,000 characters, 14 to 22 ms at 10,000), because the line height is one span over the whole text. The view replaces AppCompat's emoji2 `Editable`; with EmojiCompat loaded
   that changes how emoji spans are batched. Phones and API levels other than 36 are unverified
   (`doc/wysiwyg-native-addon.md`, "Android typing cost").
 - **Selection race.** `setSelection` carries no event count (the design's `setSelection(start, end, eventCount)` needs
