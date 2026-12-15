@@ -106,9 +106,10 @@ How it was checked (`packages/.../native-tests/android`):
   so typing there still cost three whole-document reflows; the filter now recognises that report too.
 - The reviewer's twin oracle compared the filtered view with a platform view under identical operations, including
   RTL text, surrogate pairs, CRLF, undo and redo, handwriting insert mode, pixels, cursor and selection paths and
-  accessibility: no difference in 1,936 operations, and none in 1,152 operations in handwriting insert mode, run on
-  the filter before the end-of-text addition. It lives in the scratch harness of the experiment, not in the
-  repository.
+  accessibility: no difference in 1,936 operations (164 of them appends at the end of the text, 46 `lineHeight`
+  toggles), and none in 1,152 operations in handwriting insert mode, rerun on the final filter. Its sensitivity
+  control finds 42 of 48 span additions hidden from the layout. It lives in the scratch harness of the experiment,
+  not in the repository.
 
 What remains:
 
