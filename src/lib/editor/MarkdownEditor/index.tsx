@@ -1,53 +1,46 @@
-import React, {useMemo, useState} from 'react';
-import {Pressable, Text, TextInput, View} from 'react-native';
+import React, {useMemo, useRef, useState} from 'react';
+import {type NativeSyntheticEvent, Pressable, Text, TextInput, type TextInputSelectionChangeEventData, View} from 'react-native';
 
 import EditorToolbar from '../EditorToolbar';
 import {applyToolbarAction} from '../commands/formatMarkdown';
-import {executeCommand, isInlineCommand} from '../commands/executeCommand';
+import {executeCommand} from '../commands/executeCommand';
 import {DEFAULT_EXPANDED_TOOLBAR_ITEMS} from '../defaultToolbarItems';
+import MarkdownStyledTextInput, {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
 import MarkdownTextInput from '../MarkdownTextInput';
-import MarkdownWysiwygEditor from '../MarkdownWysiwygEditor';
 import styles from './style';
+import {buildMarkdownEditorModel, getActiveCommandsAt} from '../utils/markdownSpans';
 import {normalizeSelection} from '../utils/selection';
+import {applyMarkdownShortcut} from '../utils/shortcuts';
 import {useCommittedValue} from '../utils/useCommittedValue';
-import {applyInlineFormatWysiwyg} from '../utils/wysiwygEdit';
-import {buildWysiwygModel, displaySelectionToSource, getFormatsAtDisplayOffset, sourceOffsetToDisplay} from '../utils/wysiwygModel';
 
-import type {MarkdownCommand, MarkdownCommandResult, MarkdownEditorMode, MarkdownEditorProps, MarkdownSelection, MarkdownToolbarAction} from '../types';
+import type {MarkdownCommand, MarkdownCommandResult, MarkdownEditorMode, MarkdownEditorProps, MarkdownSelection, MarkdownStyledTextOptions, MarkdownToolbarAction} from '../types';
 
 const MODE_LABELS: Record<MarkdownEditorMode, string> = {plaintext: 'Plain text', wysiwyg: 'Rich text'};
 
 const MODE_ORDER: readonly MarkdownEditorMode[] = ['plaintext', 'wysiwyg'];
 
-const MarkdownEditor = React.forwardRef<TextInput, MarkdownEditorProps>(function MarkdownEditor({containerStyle, editorStyle, formatStyles, mode: controlledMode, onChangeText, onModeChange, resolveCommandPayload, showModeToggle = true, textStyle, toolbarItems = DEFAULT_EXPANDED_TOOLBAR_ITEMS, value, ...textInputProps}, ref) {
+/**
+ * Markdown editor with a toolbar and two modes on the same markdown value:
+ * `plaintext` shows the raw source, `wysiwyg` shows it styled in place
+ * (`MarkdownStyledTextInput`, or `richInputComponent`). Both modes edit the
+ * same text, so the selection, shortcuts and commands are shared.
+ */
+const MarkdownEditor = React.forwardRef<TextInput, MarkdownEditorProps>(function MarkdownEditor({colorScheme, containerStyle, editorStyle, enableShortcuts = true, formatStyles, mode: controlledMode, onChangeText, onModeChange, resolveCommandPayload, richInputComponent = MarkdownStyledTextInput, showModeToggle = true, textStyle, toolbarItems = DEFAULT_EXPANDED_TOOLBAR_ITEMS, underline, value, ...textInputProps}, ref) {
     const [internalMode, setInternalMode] = useState<MarkdownEditorMode>('plaintext');
     const mode = controlledMode ?? internalMode;
-    const model = useMemo(() => buildWysiwygModel(value), [value]);
-    const [selectionState, setSelectionState] = useState<{mode: MarkdownEditorMode; selection: MarkdownSelection}>(() => ({mode, selection: normalizeSelection(mode === 'wysiwyg' ? model.display : value, undefined)}));
-    const selection = useMemo(() => {
-        if (selectionState.mode === mode) {
-            return normalizeSelection(mode === 'wysiwyg' ? model.display : value, selectionState.selection);
-        }
-
-        if (mode === 'plaintext') {
-            return displaySelectionToSource(model, selectionState.selection);
-        }
-
-        const sourceRange = normalizeSelection(value, selectionState.selection);
-        return {start: sourceOffsetToDisplay(model, sourceRange.start), end: sourceOffsetToDisplay(model, sourceRange.end)};
-    }, [mode, model, selectionState, value]);
+    const [selection, setSelection] = useState<MarkdownSelection>(() => normalizeSelection(value, undefined));
+    // A shortcut replaces the raw Enter keystroke; a late native caret event for that keystroke is ignored once.
+    const staleSelectionRef = useRef<MarkdownSelection | null>(null);
+    const normalizedSelection = useMemo(() => normalizeSelection(value, selection), [selection, value]);
     const disabled = textInputProps.editable === false || textInputProps.readOnly === true;
-    const latest = useCommittedValue({disabled, mode, onChangeText, resolveCommandPayload, selection, value});
+    const latest = useCommittedValue({disabled, onChangeText, resolveCommandPayload, selection: normalizedSelection, value});
+    const styleOptions = useMemo<MarkdownStyledTextOptions>(() => ({colorScheme, formatStyles, underline}), [colorScheme, formatStyles, underline]);
+    const activeCommands = useMemo(() => getActiveCommandsAt(buildMarkdownEditorModel(value, {underline}), normalizedSelection.start), [normalizedSelection.start, underline, value]);
 
-    const activeCommands = useMemo<ReadonlySet<MarkdownCommand> | undefined>(() => {
-        if (mode !== 'wysiwyg') {
-            return undefined;
-        }
-
-        const formats = getFormatsAtDisplayOffset(model, selection.start);
-
-        return new Set<MarkdownCommand>(formats);
-    }, [selection.start, mode, model]);
+    const commit = (result: MarkdownCommandResult, commitValue: (next: string) => void): void => {
+        setSelection(result.selection);
+        commitValue(result.value);
+    };
 
     const changeMode = (nextMode: MarkdownEditorMode): void => {
         if (nextMode === mode) {
@@ -59,6 +52,34 @@ const MarkdownEditor = React.forwardRef<TextInput, MarkdownEditorProps>(function
         }
 
         onModeChange?.(nextMode);
+    };
+
+    const handleChangeText = (nextValue: string): void => {
+        const shortcut = enableShortcuts ? applyMarkdownShortcut({nextValue, previousSelection: normalizedSelection, previousValue: value}) : null;
+
+        if (shortcut) {
+            const rawCaret = normalizedSelection.start + 1;
+
+            staleSelectionRef.current = {end: rawCaret, start: rawCaret};
+            commit(shortcut, onChangeText);
+            return;
+        }
+
+        staleSelectionRef.current = null;
+        onChangeText(nextValue);
+    };
+
+    const handleSelectionChange = (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>): void => {
+        const stale = staleSelectionRef.current;
+        const next = event.nativeEvent.selection;
+
+        staleSelectionRef.current = null;
+
+        if (stale && stale.start === next.start && stale.end === next.end) {
+            return;
+        }
+
+        setSelection(next);
     };
 
     const applyCommand = async (command: MarkdownCommand): Promise<void> => {
@@ -75,31 +96,7 @@ const MarkdownEditor = React.forwardRef<TextInput, MarkdownEditorProps>(function
             return;
         }
 
-        const payload = resolvedPayload ?? {command};
-
-        if (current.mode === 'wysiwyg') {
-            if (isInlineCommand(payload.command)) {
-                const result = applyInlineFormatWysiwyg(current.value, current.selection, payload.command);
-
-                setSelectionState({mode: current.mode, selection: result.selection});
-                current.onChangeText(result.value);
-                return;
-            }
-
-            const currentModel = buildWysiwygModel(current.value);
-            const sourceRange = displaySelectionToSource(currentModel, current.selection);
-            const result = executeCommand(current.value, sourceRange, payload);
-            const nextModel = buildWysiwygModel(result.value);
-
-            setSelectionState({mode: current.mode, selection: {end: sourceOffsetToDisplay(nextModel, result.selection.end), start: sourceOffsetToDisplay(nextModel, result.selection.start)}});
-            current.onChangeText(result.value);
-            return;
-        }
-
-        const result = executeCommand(current.value, current.selection, payload);
-
-        setSelectionState({mode: current.mode, selection: result.selection});
-        current.onChangeText(result.value);
+        commit(executeCommand(current.value, current.selection, resolvedPayload ?? {command}), current.onChangeText);
     };
 
     const applyAction = (action: MarkdownToolbarAction): void => {
@@ -109,21 +106,7 @@ const MarkdownEditor = React.forwardRef<TextInput, MarkdownEditorProps>(function
             return;
         }
 
-        let result: MarkdownCommandResult;
-
-        if (current.mode === 'wysiwyg') {
-            const currentModel = buildWysiwygModel(current.value);
-            const sourceRange = displaySelectionToSource(currentModel, current.selection);
-            result = applyToolbarAction(current.value, sourceRange, action);
-            const nextModel = buildWysiwygModel(result.value);
-
-            result.selection = {end: sourceOffsetToDisplay(nextModel, result.selection.end), start: sourceOffsetToDisplay(nextModel, result.selection.start)};
-        } else {
-            result = applyToolbarAction(current.value, current.selection, action);
-        }
-
-        setSelectionState({mode: current.mode, selection: result.selection});
-        current.onChangeText(result.value);
+        commit(applyToolbarAction(current.value, current.selection, action), current.onChangeText);
     };
 
     return (
@@ -142,7 +125,9 @@ const MarkdownEditor = React.forwardRef<TextInput, MarkdownEditorProps>(function
                 </View>
             ) : null}
             <EditorToolbar activeCommands={activeCommands} disabled={disabled} items={toolbarItems} onAction={applyAction} onCommand={applyCommand} />
-            {mode === 'wysiwyg' ? <MarkdownWysiwygEditor {...textInputProps} editorStyle={[styles.surface, editorStyle]} formatStyles={formatStyles} onChangeText={onChangeText} onSelectionChange={nextSelection => setSelectionState({mode: 'wysiwyg', selection: nextSelection})} ref={ref} selection={selection} textStyle={textStyle} value={value} /> : <MarkdownTextInput {...textInputProps} onChangeText={onChangeText} onSelectionChange={event => setSelectionState({mode: 'plaintext', selection: event.nativeEvent.selection})} ref={ref} selection={selection} style={[styles.surface, editorStyle, textStyle]} toolbarItems={[]} value={value} />}
+            <MarkdownStyledTextContext.Provider value={styleOptions}>
+                <MarkdownTextInput {...textInputProps} {...(mode === 'wysiwyg' ? {inputComponent: richInputComponent} : {})} enableShortcuts={false} onChangeText={handleChangeText} onSelectionChange={handleSelectionChange} ref={ref} selection={normalizedSelection} style={[styles.surface, editorStyle, textStyle]} toolbarItems={[]} value={value} />
+            </MarkdownStyledTextContext.Provider>
         </View>
     );
 });

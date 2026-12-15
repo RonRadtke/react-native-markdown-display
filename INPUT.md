@@ -544,7 +544,7 @@ Composer-specific props:
 
 ## Rich Text Mode (`MarkdownEditor`)
 
-`MarkdownEditor` combines the plain-text input with a WYSIWYG surface and a built-in mode toggle. The value is markdown in both modes; the rich mode hides inline markers and heading prefixes, shows list bullets, and styles bold, italic, underline, strikethrough and inline code in place.
+`MarkdownEditor` combines a toolbar, a plain/rich mode toggle and one input. Both modes edit the same markdown text. Rich mode shows that text styled in place: bold text is bold, headings are large, code is monospace, links are colored, and the markers (`**`, `# `, `](url)`, table pipes) stay visible in a muted color. Nothing is hidden, so what the user types or pastes is exactly the value.
 
 ```tsx
 import React, {useState} from 'react';
@@ -573,20 +573,43 @@ export function Composer() {
 | `mode` | internal, starts in `'plaintext'` | Controlled mode: `'plaintext'` or `'wysiwyg'` |
 | `onModeChange` | `undefined` | Called when the built-in toggle changes the mode |
 | `showModeToggle` | `true` | Renders the plain/rich toggle |
-| `toolbarItems` | expanded toolbar | Toolbar items for both modes |
-| `formatStyles` | built-in | Per-format `TextStyle` overrides for the rich surface |
-| `editorStyle` / `textStyle` / `containerStyle` | `undefined` | Styles for the surface, its text and the outer container |
+| `toolbarItems` | expanded toolbar | Toolbar items for both modes; buttons of active formats are highlighted |
+| `enableShortcuts` | `true` | Enter continues lists and quotes and exits an empty item |
+| `colorScheme` | `'light'` | Default palette of the rich styling: `'light'` or `'dark'` |
+| `formatStyles` | built-in | `TextStyle` overrides per style key, e.g. `{syntax: {color: '#999'}, heading1: {fontSize: 30}}` |
+| `underline` | `false` | Style `++text++` as underline; enable it when the renderer uses `createMarkdownIt({underline: true})` |
+| `richInputComponent` | `MarkdownStyledTextInput` | Input used in rich mode; a native add-on can plug in here |
+| `editorStyle` / `textStyle` / `containerStyle` | `undefined` | Styles for the input, its text and the outer container |
 | `resolveCommandPayload` | `undefined` | Async or sync payload resolver used before applying a command |
 
-What the rich mode guarantees:
+Style keys: `heading1` … `heading6`, `blockquote`, `code-block`, `table`, `table-header`, `bold`, `italic`, `underline`, `strikethrough`, `link`, `image`, `inline-code`, `list-marker`, `syntax`.
 
-- Typed and pasted text reaches `value` unchanged. Identifiers such as `my_var`, expressions such as `2 * 3 * 4`, paths, URLs and code are never rewritten.
-- Markdown typed by hand takes effect as soon as it is valid: typing `**bold**` shows bold text, and the keystrokes stay in the value. Typing continues after the closed span.
-- Lines you do not touch are never rewritten. Only the edited line is adjusted when a delimiter must move to stay valid.
-- Enter continues bullet, ordered and quote prefixes and exits an empty one, as in plain-text mode.
-- Toolbar commands format the selection, or the word around the caret when nothing is selected, and rewrite only those lines.
+What rich mode guarantees:
 
-Quotes, tables, links, images, HTML and fenced code blocks are shown as literal text in rich mode. `MarkdownWysiwygEditor` is also exported on its own for custom layouts, together with the pure helpers `buildWysiwygModel`, `applyDisplayEdit`, `applyInlineFormatWysiwyg`, `displaySelectionToSource` and `sourceOffsetToDisplay`.
+- The text in the input is always exactly `value`. Typing, pasting, autocorrect and IME composition change it like any `TextInput`; identifiers such as `my_var`, expressions such as `2 * 3 * 4`, paths, URLs and code are never rewritten.
+- Toolbar commands and Enter shortcuts behave the same in both modes, and the selection is kept when switching modes.
+- The styling follows the same rules as the renderer: the inline scanner is a port of markdown-it's (emphasis flanking, the rule of three, code spans, escapes, entities, links and images with markdown-it's destination rules, autolinks), and block rules follow markdown-it's order (tables, fences, setext headings, thematic breaks). Styling never affects the value.
+
+### Using the styled input elsewhere
+
+The rich input is exported as `MarkdownStyledTextInput`, a `MarkdownInputComponent`, so it also works inside `MarkdownTextInput` and `MarkdownComposer`:
+
+```tsx
+<MarkdownComposer inputComponent={MarkdownStyledTextInput} onChangeText={setValue} value={value} />
+```
+
+Styling options can be passed as props or through `MarkdownStyledTextContext`.
+
+### Spans for custom surfaces
+
+`buildMarkdownSpans(source, options)` returns the recognised structure as spans: `{type, start, contentStart, contentEnd, end, level?, ordered?}` in UTF-16 offsets of the source, where `[start, contentStart)` and `[contentEnd, end)` are markers and `[contentStart, contentEnd)` is the formatted content. This is the contract for any other surface that draws markdown source, for example a native editor that hides the markers. `buildMarkdownEditorModel` gives the same information per line with ready-made styled runs, and `getActiveCommandsAt` the toolbar state at an offset.
+
+### Known limitations
+
+- On iOS, React Native drops style-only updates while the text contains an emoji, while a Korean keyboard or dictation is active, or during IME composition (`RCTTextInputComponentView` compares plain strings in those cases). Typing still reaches `value` correctly, but the styling of the current text may lag until the text changes again. Device validation: `doc/wysiwyg-device-checklist.md`.
+- Inline formatting is recognised per line; emphasis that CommonMark carries across a soft line break shows as plain text in the editor.
+- Reference-style links (`[text][ref]`) are not styled.
+- Like a controlled `TextInput`, the parent must commit `value` synchronously. A rejected edit recreates the native input to restore the text, which resets its undo history.
 
 ## Current Editing Model
 
@@ -594,6 +617,6 @@ The editor stays within standard markdown text and selection transforms. That ke
 
 - the stored value is always markdown text
 - formatting is applied by inserting/removing markdown markers
-- preview and the rich-text surface render formatted output; the value never changes shape
+- preview renders the formatted output; rich mode styles the markdown in place, and the value never changes shape
 
 If you need architecture-level background, see [doc/markdown-editor-architecture.md](doc/markdown-editor-architecture.md).

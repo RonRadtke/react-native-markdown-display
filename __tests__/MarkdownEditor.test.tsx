@@ -1,8 +1,8 @@
 import React from 'react';
-import {TextInput} from 'react-native';
+import {StyleSheet, Text, TextInput} from 'react-native';
 import renderer from 'react-test-renderer';
 
-import {EditorToolbar, MarkdownEditor} from '../src';
+import {EditorToolbar, MarkdownEditor, MarkdownStyledTextInput} from '../src';
 import type {MarkdownEditorMode, MarkdownTextInputCommandPayload} from '../src';
 
 const findPressableByLabel = (
@@ -64,8 +64,8 @@ describe('MarkdownEditor', () => {
         });
         await renderer.act(async () => { await tree.root.findByType(EditorToolbar).props.onCommand('bold'); });
 
-        // The stale range is clamped to a caret, which formats the word around it.
-        expect(onChangeText).toHaveBeenCalledWith('**Hi**');
+        // The stale range is clamped to a caret at the end of the new value.
+        expect(onChangeText).toHaveBeenCalledWith('Hi**text**');
     });
 
     test.each([{editable: false}, {readOnly: true}])('disables commands and custom actions with %s', async (props) => {
@@ -102,7 +102,7 @@ describe('MarkdownEditor', () => {
         expect(onChangeText).not.toHaveBeenCalled();
     });
 
-    test('translates a selection when the parent changes the controlled mode', () => {
+    test('keeps the selection when the parent changes the controlled mode', () => {
         const {tree, onChangeText} = renderEditor({mode: 'plaintext', value: '**Hello** world'});
         renderer.act(() => {
             tree.root.findByType(TextInput).props.onSelectionChange({nativeEvent: {selection: {start: 2, end: 7}}});
@@ -110,11 +110,13 @@ describe('MarkdownEditor', () => {
         renderer.act(() => {
             tree.update(<MarkdownEditor mode="wysiwyg" value="**Hello** world" onChangeText={onChangeText} />);
         });
-        expect(tree.root.findByType(TextInput).props.selection).toEqual({start: 0, end: 5});
+        expect(tree.root.findByType(TextInput).props.selection).toEqual({start: 2, end: 7});
+        expect(tree.root.findAllByType(MarkdownStyledTextInput)).toHaveLength(1);
         renderer.act(() => {
             tree.update(<MarkdownEditor mode="plaintext" value="**Hello** world" onChangeText={onChangeText} />);
         });
         expect(tree.root.findByType(TextInput).props.selection).toEqual({start: 2, end: 7});
+        expect(tree.root.findAllByType(MarkdownStyledTextInput)).toHaveLength(0);
     });
 
     test('uses the resolved command in rich mode', async () => {
@@ -167,5 +169,50 @@ describe('MarkdownEditor', () => {
         });
 
         expect(onModeChange).toHaveBeenCalledWith('wysiwyg');
+    });
+
+    test.each<MarkdownEditorMode>(['plaintext', 'wysiwyg'])('continues a list on Enter and places the caret after the marker in %s', (mode) => {
+        const {tree, onChangeText} = renderEditor({mode, value: '- item'});
+        const input = (): renderer.ReactTestInstance => tree.root.findByType(TextInput);
+
+        renderer.act(() => { input().props.onSelectionChange({nativeEvent: {selection: {start: 6, end: 6}}}); });
+        renderer.act(() => { input().props.onChangeText('- item\n'); });
+        expect(onChangeText).toHaveBeenLastCalledWith('- item\n- ');
+
+        renderer.act(() => {
+            tree.update(<MarkdownEditor mode={mode} value="- item\n- " onChangeText={onChangeText} />);
+        });
+        // A late native caret event for the raw Enter keystroke is ignored once.
+        renderer.act(() => { input().props.onSelectionChange({nativeEvent: {selection: {start: 7, end: 7}}}); });
+        expect(input().props.selection).toEqual({start: 9, end: 9});
+
+        renderer.act(() => { input().props.onSelectionChange({nativeEvent: {selection: {start: 7, end: 7}}}); });
+        expect(input().props.selection).toEqual({start: 7, end: 7});
+    });
+
+    test('passes typed text through unchanged in rich mode', () => {
+        const {tree, onChangeText} = renderEditor({mode: 'wysiwyg', value: ''});
+        const typed = 'snake_case_name and 2 * 3 * 4 and C++ and **bold**';
+
+        renderer.act(() => { tree.root.findByType(TextInput).props.onChangeText(typed); });
+
+        expect(onChangeText).toHaveBeenCalledWith(typed);
+    });
+
+    test.each<MarkdownEditorMode>(['plaintext', 'wysiwyg'])('highlights the formats at the caret in %s', (mode) => {
+        const {tree} = renderEditor({mode, value: '## A **bold** word'});
+
+        renderer.act(() => { tree.root.findByType(TextInput).props.onSelectionChange({nativeEvent: {selection: {start: 9, end: 9}}}); });
+
+        expect(tree.root.findByType(EditorToolbar).props.activeCommands).toEqual(new Set(['bold', 'heading-two']));
+    });
+
+    test('passes styling options to the rich input', () => {
+        const formatStyles = {syntax: {color: 'red'}};
+        const {tree} = renderEditor({colorScheme: 'dark', formatStyles, mode: 'wysiwyg', underline: true, value: '++u++'});
+        const styledRuns = tree.root.findAll(node => node.type === Text && node.props.children === '++');
+
+        expect(styledRuns.length).toBe(2);
+        expect(StyleSheet.flatten(styledRuns[0]!.props.style)).toMatchObject({color: 'red'});
     });
 });

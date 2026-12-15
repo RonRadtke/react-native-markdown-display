@@ -41,8 +41,9 @@ This library serves a dual role in an AI chat interface (similar to Claude or Ch
 | Table dialog | Done | Built-in native `Alert`-based prompt; dimension validation |
 | `onCommand` hook | Done | Intercept any toolbar command before it applies |
 | `toolbarItems` prop | Done | Restrict or reorder toolbar buttons |
-| `MarkdownEditor` (rich text mode) | Model done, device validation pending | Native `TextInput` with hidden markers; CommonMark-faithful parser shared with the renderer's rules; typed/pasted text reaches `value` unchanged; see `doc/wysiwyg-device-checklist.md` |
-| `MarkdownWysiwygEditor` | Same | Standalone rich surface used by `MarkdownEditor` |
+| `MarkdownEditor` (rich text mode) | Done in JS, device validation pending | Styled source: markers stay visible and muted, content styled in place; the text always equals `value`; parser follows markdown-it's rules; see `doc/wysiwyg-device-checklist.md` |
+| `MarkdownStyledTextInput` | Same | The rich input, usable as `inputComponent` of `MarkdownTextInput` and `MarkdownComposer` |
+| `buildMarkdownSpans` | Done | Span contract (marker and content ranges) for custom and native surfaces |
 
 ### Example App
 
@@ -55,15 +56,22 @@ This library serves a dual role in an AI chat interface (similar to Claude or Ch
 
 ---
 
-## Test Coverage (123 tests)
+## Test Coverage (187 tests)
 
 | Test file | Tests | What it covers |
 |---|---|---|
-| `editorCommands.test.ts` | ~50 | Every `formatMarkdown` action: wrap, unwrap, toggle, edge cases |
+| `editorCommands.test.ts` | 45 | Every `formatMarkdown` action: wrap, unwrap, toggle, edge cases |
+| `markdownSpans.test.ts` | 25 | Span parser: random-line parity with markdown-it (with and without underline), document invariants, block rules, toolbar state |
+| `MarkdownComposer.test.tsx` | 21 | Compact/expanded modes, prompts, preview |
+| `MarkdownEditor.test.tsx` | 18 | Modes, shared selection, commands, Enter continuation, toolbar highlighting |
+| `MarkdownTextInput.test.tsx` | 16 | Component rendering, toolbar interaction, `onCommand` hook |
+| `sealIncompleteMarkdown.test.ts` | 16 | Fence detection: 3/4 backtick, tilde, language tags, mixed fences |
+| `MarkdownStyledTextInput.test.tsx` | 15 | Children equal the value, styles per key, palettes, rejection recovery, use as `inputComponent` |
 | `editorShortcuts.test.ts` | 11 | Typing shortcuts and continuation rules |
-| `MarkdownTextInput.test.tsx` | 11 | Component rendering, toolbar interaction, `onCommand` hook |
-| `sealIncompleteMarkdown.test.ts` | 15 | Fence detection: 3/4 backtick, tilde, language tags, mixed fences |
-| `MarkdownStream.test.tsx` | 7 | Render, cursor show/hide, streaming seal, custom props |
+| `MarkdownStream.test.tsx` | 8 | Render, cursor show/hide, streaming seal, custom props |
+| `Markdown.test.tsx` | 5 | Renderer smoke tests |
+| `accessibility.test.tsx` | 4 | Accessibility of rendered output |
+| `parser.test.ts` | 3 | Parser pipeline |
 
 ---
 

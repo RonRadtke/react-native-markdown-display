@@ -1,36 +1,34 @@
-# WYSIWYG Device Checklist
+# Rich Mode Device Checklist
 
-The rich-text surface (`MarkdownWysiwygEditor`) renders styled children inside a
-multiline `TextInput` and controls `selection` on every render. The pure model is
-covered by Jest, but the native behaviors below can only be verified on hardware.
-Run through this list on a physical iOS device and a physical Android device
-(plus one Android device with a non-Latin keyboard) before calling the mode
-production ready. Use the example app in `example/` with the mode toggle set to
-"Rich text".
+The rich mode (`MarkdownStyledTextInput`) renders the markdown source as styled
+children of a multiline `TextInput`; the markers stay visible. The parser and
+the editor logic are covered by Jest, but the native behaviors below can only
+be verified on hardware. Run through this list on a physical iOS device and a
+physical Android device (plus one Android device with a non-Latin keyboard)
+before calling the mode production ready. Use the example app in `example/`
+with the mode toggle set to "Rich text".
 
 ## Typing and caret
 
 - [ ] Type a sentence quickly; no dropped or duplicated characters.
 - [ ] Type `**bold** then plain` character by character; "bold" turns bold when the
-      second `**` is typed and "then plain" stays plain.
-- [ ] Type `snake_case_name`, `2 * 3 * 4`, `C++` and a URL with underscores; the
-      value shown in plain-text mode equals what was typed.
-- [ ] Place the caret in the middle of a bold word, type, and confirm the text stays
-      bold and the caret does not jump.
-- [ ] Type a space at the end of a bold word; the bold stays intact and the space is
-      plain.
-- [ ] Type at the end of an inline code span; the new text is not code.
-- [ ] Press Enter inside a list item; a new item appears with the caret after the
-      bullet. Press Enter on the empty item; the bullet disappears.
-- [ ] Backspace over a bullet; the whole marker disappears in one step.
+      second `**` is typed, the markers turn grey, and "then plain" stays plain.
+- [ ] Type `snake_case_name`, `2 * 3 * 4`, `C++` and a URL with underscores; nothing
+      is styled and the value equals what was typed.
+- [ ] Place the caret in the middle of a bold word and type; the caret does not jump.
+- [ ] Press Enter inside a list item; a new `- ` item appears with the caret after it.
+      Press Enter on the empty item; the marker disappears.
+- [ ] iOS emoji lag (known React Native limitation): with an emoji in the text, type
+      `*x*`; note whether "x" turns italic. Record the result.
 
 ## Selection and toolbar
 
 - [ ] Select text with the handles and press Bold; the selection stays on the same
       text afterwards.
-- [ ] Toggle Bold with a collapsed caret inside a word; the word is formatted.
+- [ ] Press Bold with a collapsed caret; `**text**` is inserted with "text" selected.
+- [ ] The Bold button is highlighted while the caret is inside bold text.
 - [ ] Switch between plain and rich mode with a selection active; the selection
-      covers the same text in both modes.
+      covers the same characters in both modes.
 - [ ] Long-press to select a word; the native menu (Copy, Paste, Select All) works.
 
 ## Input methods
@@ -64,10 +62,12 @@ production ready. Use the example app in `example/` with the mode toggle set to
 
 ## Rendering
 
-- [ ] Headings render larger with no visible `#`.
-- [ ] Underline plus strikethrough on the same text shows both decorations.
-- [ ] Dark mode colors from `formatStyles` are applied.
+- [ ] Headings render larger, with `#` in the muted syntax color.
+- [ ] Underline plus strikethrough on the same text shows both decorations (`underline` enabled).
+- [ ] `colorScheme="dark"` and `formatStyles` overrides apply.
 - [ ] Placeholder shows when the value is empty in rich mode.
+- [ ] Mixed font sizes on one input (a heading above body text) keep the caret height
+      and line spacing sane on both platforms.
 
 Record the device, OS version, React Native version and the outcome of each item
 in the pull request that promotes the rich mode.

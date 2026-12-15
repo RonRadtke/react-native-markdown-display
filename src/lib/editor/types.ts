@@ -1,6 +1,7 @@
 import type {ForwardRefExoticComponent, ReactNode, RefAttributes} from 'react';
 import type {NativeSyntheticEvent, StyleProp, TextInput, TextInputProps, TextInputSelectionChangeEventData, TextStyle, ViewStyle} from 'react-native';
 import type AstRenderer from '../view/AstRenderer';
+import type {MarkdownStyleKey} from './utils/markdownSpans';
 import type {MarkdownParser, MarkdownStyleMap, OnLinkPress, RenderRules, TextComponent} from '../view/types';
 
 export interface MarkdownSelection {
@@ -130,36 +131,36 @@ export interface MarkdownComposerProps extends Omit<MarkdownTextInputProps, 'mul
     textInputStyle?: StyleProp<TextStyle>;
 }
 
-export type MarkdownWysiwygFormat = 'bold' | 'italic' | 'underline' | 'strikethrough' | 'inline-code';
+export type MarkdownEditorColorScheme = 'light' | 'dark';
 
-export type MarkdownWysiwygFormatStyles = Partial<Record<MarkdownWysiwygFormat, StyleProp<TextStyle>>>;
+/** Per style key text styles for the styled markdown input, applied after the defaults of that key. */
+export type MarkdownStyledTextStyles = Partial<Record<MarkdownStyleKey, StyleProp<TextStyle>>>;
 
-export interface MarkdownWysiwygEditorProps extends Omit<TextInputProps, 'children' | 'onChangeText' | 'onSelectionChange' | 'selection' | 'style' | 'value'> {
-    editorStyle?: StyleProp<ViewStyle>;
-    /** Per-format text styles applied to rendered inline spans. */
-    formatStyles?: MarkdownWysiwygFormatStyles | undefined;
-    /** Receives markdown source after an edit to the rendered display text. */
-    onChangeText: (value: string) => void;
-    /** Reports the caret/selection in display (marker-free) coordinates. */
-    onSelectionChange?: (selection: MarkdownSelection) => void;
-    /** Controlled display selection, also used to locate edits in repeated text. */
-    selection?: MarkdownSelection;
-    textStyle?: StyleProp<TextStyle>;
-    /** Controlled markdown source. Rejected edits restore the native text and caret. */
-    value: string;
+export interface MarkdownStyledTextOptions {
+    /** Default palette for the styled markdown. Defaults to `'light'`. */
+    colorScheme?: MarkdownEditorColorScheme | undefined;
+    /** Overrides per style key, for example `{syntax: {color: '#999'}, bold: {color: 'black'}}`. */
+    formatStyles?: MarkdownStyledTextStyles | undefined;
+    /** Style `++underline++` like the opt-in underline plugin. Defaults to false, like `createMarkdownIt()`. */
+    underline?: boolean | undefined;
 }
+
+export type MarkdownStyledTextInputProps = MarkdownManagedTextInputProps & MarkdownStyledTextOptions;
 
 export type MarkdownEditorMode = 'plaintext' | 'wysiwyg';
 
-export interface MarkdownEditorProps extends Omit<TextInputProps, 'children' | 'onChangeText' | 'onSelectionChange' | 'selection' | 'style' | 'value'> {
+export interface MarkdownEditorProps extends Omit<TextInputProps, 'children' | 'onChangeText' | 'onSelectionChange' | 'selection' | 'style' | 'value'>, MarkdownStyledTextOptions {
     containerStyle?: StyleProp<ViewStyle>;
-    editorStyle?: StyleProp<ViewStyle>;
-    formatStyles?: MarkdownWysiwygFormatStyles | undefined;
-    /** Controlled editing mode. Changes preserve the selection across coordinate spaces. */
+    editorStyle?: StyleProp<TextStyle>;
+    /** Continue lists and quotes on Enter and exit them on an empty item. Defaults to true. */
+    enableShortcuts?: boolean;
+    /** Controlled editing mode. The selection is kept when the mode changes. */
     mode?: MarkdownEditorMode;
     onChangeText: (value: string) => void;
     onModeChange?: (mode: MarkdownEditorMode) => void;
     resolveCommandPayload?: MarkdownCommandPayloadResolver;
+    /** Input used in rich mode. Defaults to `MarkdownStyledTextInput`; native add-ons plug in here. */
+    richInputComponent?: MarkdownInputComponent;
     /** Render a built-in plain-text/rich mode toggle. Defaults to true. */
     showModeToggle?: boolean;
     textStyle?: StyleProp<TextStyle>;
