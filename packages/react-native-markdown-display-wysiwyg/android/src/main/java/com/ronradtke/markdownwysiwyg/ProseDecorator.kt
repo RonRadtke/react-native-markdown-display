@@ -32,10 +32,14 @@ class ProseDecorator {
         // Where the applied spans are now: the text moves and drops them along with its edits.
         val current = HashMap<Decoration, Applied>(applied.size * 2)
         var changes = 0
+        // Paragraph boundaries where the text left a line height span empty: see the end of this function.
+        var emptied: ArrayList<Int>? = null
         for (item in applied) {
             val start = text.getSpanStart(item.span)
             if (start < 0) continue
-            val duplicate = current.put(Decoration(item.kind, start, text.getSpanEnd(item.span), item.param), item)
+            val key = Decoration(item.kind, start, text.getSpanEnd(item.span), item.param)
+            if (key.kind == LINE_HEIGHT && key.start == key.end && key.start > 0) (emptied ?: ArrayList<Int>().also { emptied = it }).add(key.start)
+            val duplicate = current.put(key, item)
             if (duplicate != null) {
                 text.removeSpan(duplicate.span)
                 changes++
@@ -47,7 +51,12 @@ class ProseDecorator {
             val kept = current.remove(decoration)
             if (kept != null) next.add(kept) else missing.add(decoration)
         }
-        for (stale in current.values) text.removeSpan(stale.span)
+        // SpannableStringBuilder keeps its spans sorted by start and re-indexes every span after the one it inserts or
+        // removes: removing from the last start down and adding from the first start up keeps that tail short, which on
+        // the first decoration of a long document is most of the time apply takes.
+        for (stale in current.entries.sortedByDescending { it.key.start }) text.removeSpan(stale.value.span)
+        missing.sortBy { it.start }
+        val keptCount = next.size
         for (decoration in missing) {
             val span = create(decoration, style)
             // A paragraph's line height is a paragraph span: the text keeps it on paragraph boundaries through every edit,
@@ -55,6 +64,18 @@ class ProseDecorator {
             val flags = if (decoration.kind == LINE_HEIGHT) Spanned.SPAN_PARAGRAPH else Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
             text.setSpan(span, decoration.start, decoration.end, flags or (priority(decoration.kind) shl Spanned.SPAN_PRIORITY_SHIFT))
             next.add(Applied(span, decoration.kind, decoration.param))
+        }
+        // An edit that removes a line break turns the next paragraph's line height span into an empty span at the joined
+        // paragraph's end, and DynamicLayout's text change reflow of the joined paragraph applies it to its last line.
+        // Removing it re-lays out only the paragraph after it, and the text reports the joined paragraph's own span only
+        // when the length changed. Setting that span again re-lays out the joined paragraph (an added one already did).
+        emptied?.let { ends ->
+            for (index in 0 until keptCount) {
+                val item = next[index]
+                if (item.kind != LINE_HEIGHT) continue
+                val end = text.getSpanEnd(item.span)
+                if (end in ends) text.setSpan(item.span, text.getSpanStart(item.span), end, text.getSpanFlags(item.span))
+            }
         }
         applied = next
         lastChanges = changes + current.size + missing.size

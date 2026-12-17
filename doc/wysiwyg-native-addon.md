@@ -122,9 +122,41 @@ How it was checked (`packages/.../native-tests/android`):
 - The reviewer's twin oracle compared the filtered view with a platform view under identical operations, including
   RTL text, surrogate pairs, CRLF, undo and redo, handwriting insert mode, pixels, cursor and selection paths and
   accessibility: no difference in 1,936 operations (164 of them appends at the end of the text, 46 `lineHeight`
-  toggles), and none in 1,152 operations in handwriting insert mode, rerun on the final filter, guards included. Its
-  sensitivity control finds 42 of 48 span additions hidden from the layout. It lives in the scratch harness of the
-  experiment, not in the repository.
+  toggles), and none in 1,152 operations in handwriting insert mode, rerun on the filter of that time, guards
+  included; with one line height span per paragraph insert mode found 5 (next point). Its sensitivity control finds 42
+  of 48 span additions hidden from the layout. It lives in the scratch harness of the experiment, not in the
+  repository.
+- A third adversarial review attacked the per-paragraph line heights (32,831 operations from production paths, the
+  earlier suites again, mutation testing and a before/after timing) and found four problems, each now fixed with a
+  regression test:
+  - A replacement of the same length that removes a line break after a heading (a space typed over the selected
+    line break, or a `setValue` that does it) left the joined line at the next paragraph's height, with the platform's
+    `Editable` too: the text turns that paragraph's span into an empty span at the joined paragraph's end, the text
+    change reflow applies it, and with no length change nothing reports the joined span. The decorator now sets the
+    joined paragraph's span again when it removes such an empty span (`LineHeightTest.aJoinKeepsTheJoinedLinesHeight`:
+    5 documents, 4 ways to edit, both `Editable`s; 30 of 40 were stale before).
+  - In handwriting insert mode (API 34 and later), a delete that brought the insertion point to a paragraph start
+    left the placeholder's second line at the old height, with `MdEditable` only (5 of 1,152 operations): the text
+    change reflow does not follow the placeholder, and there every report the filter drops would have re-laid out the
+    whole text. An edit in insert mode whose reports were dropped now gets one whole-text reflow
+    (`MdEditableTest.anEditInHandwritingInsertModeStaysExact`). Insert mode costs one reflow of the document per key.
+  - A text watcher that edits the text from `onTextChanged`, which `TextWatcher` forbids, left 21 of 184 edits stale
+    with `MdEditable` only (the platform's `Editable` throws or goes stale in 151 of them itself). An edit overtaken
+    like that now forwards all its reports (`anEditMadeBeforeTheLayoutSawTheOuterOneLeavesNoMdEditableOnlyStaleness`;
+    in the earlier suite's nested-edit mode MdEditable-only stale went from 9 to 0, the 118 shared ones stay).
+  - The first decoration of a long document took about twice as long (35,019 characters with `lineHeight`: about
+    330 ms against 169 ms with the single span, the reviewer's timing on layoutlib). `SpannableStringBuilder.setSpan`
+    keeps its spans sorted by start and re-indexes everything after an insertion; the decorator now removes from the
+    last start down and adds from the first start up. Timed in one JVM, interleaved, medians of six: 301 to 143 ms
+    with `lineHeight`, 170 to 97 ms without (10,093 characters: 32 to 20 ms and 20 to 15 ms); a keystroke costs the
+    same as before. Switching `lineHeight` on or off on a laid-out 35,019-character view stays at about 240 ms
+    (35 ms with the single span): every paragraph's span is added or removed among the others and re-lays out its
+    paragraph. That is accepted, since the prop rarely changes.
+  Mutation testing found the filter's guard for a paragraph span's moved end caught only by one random oracle
+  operation; `anEndTheEditMovesToAParagraphBoundaryReachesTheLayout` now catches it with a span whose margin follows
+  its end. Giving the line height spans `INCLUSIVE` flags instead of paragraph flags is still caught only by one oracle
+  operation; `documentsReplacedBySetValueKeepTheirLineHeights` (330 whole-document `setValue`s) passes with that
+  mutant too.
 
 What remains:
 
@@ -136,8 +168,9 @@ What remains:
   (before, Android squeezed a heading into a body line). With `lineHeight` a key now re-lays out its paragraph only:
   3 to 10 ms per key at 35,000 characters, one reflow, 4 to 95 characters laid out per key (`MdEditableTest`; the test
   bounds the characters laid out per reflow by the longest paragraph, with and without `lineHeight`). `LineHeightTest`
-  checks the height of all 1,936 lines of 334 documents (141 heading lines, 179 collapsed) and that each paragraph
-  keeps exactly one span through splits, joins and typing at both ends. The first version used `INCLUSIVE_EXCLUSIVE`
+  checks the height of all 1,936 lines of 334 documents (141 heading lines, 179 collapsed), that each paragraph
+  keeps exactly one span through splits, joins, typing at both ends and whole-document `setValue`s, and joins of
+  paragraphs whose heights differ (see the third review above). The first version used `INCLUSIVE_EXCLUSIVE`
   spans: a large replacement left them misaligned and empty until the decoration repaired them, and `ReflowOracleTest`
   caught a stale layout with the platform's `Editable` as well as with `MdEditable`. The filter forwards a paragraph
   span's report only where `change` can have moved it unannounced (at the first paragraph boundary after an edit that

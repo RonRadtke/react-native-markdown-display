@@ -7,6 +7,7 @@ import android.text.SpanWatcher
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.TextWatcher
+import android.text.style.UpdateLayout
 import android.text.style.WrapTogetherSpan
 import java.lang.ref.WeakReference
 
@@ -37,14 +38,21 @@ import java.lang.ref.WeakReference
  *
  * The reasoning holds for spans laid out by the characters and paragraphs they cover. Reports of spans it does not cover
  * are forwarded too (an adversarial review found each with spans a test placed): an empty span, a SPAN_PARAGRAPH span
- * that `change` may have moved unannounced (one at the first paragraph boundary after an edit that replaced a line
- * break: the decoration's line height spans are paragraph spans, so the next paragraph's is), a WrapTogetherSpan
- * that does not start and end at paragraph boundaries, since DynamicLayout widens a reflow to its bounds without going
- * back to a paragraph start, and a span whose end now closes a paragraph before the edit, since a span's height may
- * depend on where it ends (as IconMarginSpan's does) and that line was not reflowed. Not covered, because only a scan of
- * the whole text would find them: an empty LineHeightSpan or a WrapTogetherSpan off paragraph boundaries that the edit
- * does not report. DynamicLayout's own text change reflow is wrong for them, and the platform ends up exact only when
- * another span's report happens to reflow the same region.
+ * that `change` may have moved unannounced (one starting or ending at the first paragraph boundary after an edit that
+ * replaced a line break: a span whose layout follows where it starts or ends then changes on lines the text change did
+ * not reflow), a WrapTogetherSpan that does not start and end at paragraph boundaries, since DynamicLayout widens a
+ * reflow to its bounds without going back to a paragraph start, and a span whose end now closes a paragraph before the
+ * edit, since a span's height may depend on where it ends (as IconMarginSpan's does) and that line was not reflowed. Not
+ * covered, because only a scan of the whole text would find them: an empty LineHeightSpan or a WrapTogetherSpan off
+ * paragraph boundaries that the edit does not report. DynamicLayout's own text change reflow is wrong for them, and the
+ * platform ends up exact only when another span's report happens to reflow the same region. The decoration's own empty
+ * line height span, which an edit that removes a line break leaves at the joined paragraph's end, is handled by
+ * [ProseDecorator]: it re-lays out the joined paragraph after removing it.
+ *
+ * Two states forward more. While stylus handwriting holds the text open in insert mode, the layout shows a placeholder
+ * the text change reflow does not follow, and every UpdateLayout report re-lays out the whole text there: an edit whose
+ * reports were dropped gets one whole-text reflow instead. And an edit that another replace overtook before the layout
+ * saw its text change (a text watcher editing from onTextChanged, which TextWatcher forbids) forwards all its reports.
  *
  * Replacing AppCompat's `EmojiEditableFactory` gives up emoji2's batching of EmojiSpan notifications (a performance
  * matter, only while EmojiCompat is loaded) and with it emoji2's full-document reflow at the end of each batch.
@@ -65,24 +73,46 @@ class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
         var newEnd = 0
         var delta = 0
         var boundary = -1
+
+        /** Whether a report of this edit was dropped. */
+        var dropped = false
+
+        /**
+         * Whether another replace ran before the layout saw this edit's text change (a text watcher editing from
+         * beforeTextChanged or onTextChanged, which TextWatcher forbids): the layout then reflowed for the other edit
+         * first, so this edit's reports are all forwarded.
+         */
+        var disturbed = false
     }
 
     private val watchers = ArrayList<LayoutWatcher>(2)
     private var edit: Edit? = null
+
+    /** The TextView's InsertModeTransformationMethod while stylus handwriting holds the text open (API 34+). */
+    private var insertMode: Any? = null
 
     /** Public setSpan calls in progress: their span change notifications are never the edit's own report. */
     private var settingSpan = 0
 
     override fun replace(start: Int, end: Int, tb: CharSequence, tbstart: Int, tbend: Int): SpannableStringBuilder {
         val outer = edit
+        if (outer != null && !outer.changed) outer.disturbed = true
         var removesLineBreak = false
         for (index in start until end) if (this[index] == '\n') removesLineBreak = true
-        edit = Edit(textWatcherDepth, removesLineBreak)
-        try {
-            return super.replace(start, end, tb, tbstart, tbend)
+        val current = Edit(textWatcherDepth, removesLineBreak)
+        edit = current
+        val result = try {
+            super.replace(start, end, tb, tbstart, tbend)
         } finally {
             edit = outer
         }
+        // In insert mode the layout shows a placeholder after the insertion point that the text change reflow does not
+        // follow: a moved paragraph span can leave its lines laid out with the old one. Every UpdateLayout report would
+        // re-lay out the whole text there, so the ones dropped are made up for by one whole-text reflow.
+        if (current.dropped && insertMode?.let { super.getSpanStart(it) >= 0 } == true) {
+            for (wrapper in watchers.toTypedArray()) if (super.getSpanStart(wrapper) >= 0) wrapper.reflowAll(this)
+        }
+        return result
     }
 
     /** Records the text change of the current replace, as the wrapped ChangeWatcher receives it (after input filters). */
@@ -109,7 +139,7 @@ class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
     /** Whether a span change notification only repeats the reflow the text change already made. */
     private fun redundant(what: Any?, ostart: Int, oend: Int, nstart: Int, nend: Int): Boolean {
         val current = edit ?: return false
-        if (!current.changed || current.delta == 0 || what !is MdSpan || settingSpan > 0) return false
+        if (!current.changed || current.disturbed || current.delta == 0 || what !is MdSpan || settingSpan > 0) return false
         if (getSpanStart(what) != nstart || getSpanEnd(what) != nend || !followsItsCoverage(what, nstart, nend, current)) return false
         val delta = current.delta
         if (nstart - ostart == delta && nend - oend == delta && nstart > current.newEnd) return true
@@ -140,6 +170,7 @@ class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
     override fun setSpan(what: Any?, start: Int, end: Int, flags: Int) {
         settingSpan++
         try {
+            if (what != null && what.javaClass === INSERT_MODE_CLASS) insertMode = what
             if (what != null && what.javaClass === WATCHER_CLASS) {
                 // Setting the same watcher again moves its wrapper, as setSpan moves an existing span.
                 watchers.removeAll { super.getSpanStart(it) < 0 }
@@ -154,6 +185,7 @@ class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
     }
 
     override fun removeSpan(what: Any?) {
+        if (what != null && what === insertMode) insertMode = null
         val wrapper = if (what != null && what.javaClass === WATCHER_CLASS) wrapperFor(what) else what as? LayoutWatcher
         if (wrapper != null) {
             super.removeSpan(wrapper)
@@ -227,7 +259,10 @@ class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
 
         override fun onSpanChanged(text: Spannable, what: Any, ostart: Int, oend: Int, nstart: Int, nend: Int) {
             val editable = own(text) ?: return
-            if (editable.redundant(what, ostart, oend, nstart, nend)) return
+            if (editable.redundant(what, ostart, oend, nstart, nend)) {
+                editable.edit?.dropped = true
+                return
+            }
             // Kept from emoji2's WatcherWrapper: before API 28 the ChangeWatcher crashes on a start after the end.
             var oldStart = ostart
             var newStart = nstart
@@ -237,6 +272,11 @@ class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
             }
             spanWatcher.onSpanChanged(text, what, oldStart, oend, newStart, nend)
         }
+
+        /** Makes the ChangeWatcher re-lay out all of [text], as for an UpdateLayout span added over it. */
+        fun reflowAll(text: MdEditable) {
+            spanWatcher.onSpanAdded(text, WHOLE_TEXT, 0, text.length)
+        }
     }
 
     /** Creates [MdEditable]s; a plain SpannableStringBuilder where the ChangeWatcher class is not found. */
@@ -245,8 +285,14 @@ class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
     }
 
     private companion object {
-        val WATCHER_CLASS: Class<*>? = try {
-            Class.forName("android.text.DynamicLayout\$ChangeWatcher", false, MdEditable::class.java.classLoader)
+        val WATCHER_CLASS: Class<*>? = classNamed("android.text.DynamicLayout\$ChangeWatcher")
+        val INSERT_MODE_CLASS: Class<*>? = classNamed("android.text.method.InsertModeTransformationMethod")
+
+        /** Stands for a layout-affecting change of the whole text; never a span of it. */
+        val WHOLE_TEXT = object : UpdateLayout {}
+
+        fun classNamed(name: String): Class<*>? = try {
+            Class.forName(name, false, MdEditable::class.java.classLoader)
         } catch (error: Throwable) {
             null
         }

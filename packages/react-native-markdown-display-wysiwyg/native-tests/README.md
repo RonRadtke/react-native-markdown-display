@@ -63,9 +63,13 @@ What it proves:
   control with the platform's `Editable` counts 267 reflows for one key); the regressions of the reflow filter's
   reviews (a span watcher's move during an edit reaches the layout; a wrapper copied into another text stays inert);
   and the reports the filter must forward because its reasoning does not cover them (spans a test places: an
-  end-dependent span, WrapTogetherSpans off paragraph boundaries, a SPAN_PARAGRAPH span, a span of another kind).
+  end-dependent span, WrapTogetherSpans off paragraph boundaries, a SPAN_PARAGRAPH span, one whose margin follows the
+  end the edit moved, a span of another kind); an edit in handwriting insert mode, and edits a text watcher makes from
+  `onTextChanged` (never stale where the platform's `Editable` is exact).
 - `LineHeightTest`: with `lineHeight`, every line of 334 documents has its paragraph's height (heading lines scaled by
-  the heading's size, collapsed lines none), and each paragraph keeps exactly one line height span through edits.
+  the heading's size, collapsed lines none); each paragraph keeps exactly one line height span through edits and
+  whole-document `setValue`s; joining a heading line with the next paragraph keeps the joined line's height, however
+  the edit arrives, with both `Editable`s.
 - `ReflowOracleTest`: after each of 2,511 random operations the view's layout equals a fresh layout of its text, with
   the view's `Editable` and with the platform's; a control run that hides span moves from the layout must be caught.
 - `KeystrokeProfileTest` only measures and logs where a keystroke's time goes, and what a key costs by caret position
@@ -96,7 +100,7 @@ cd android
 ANDROID_HOME=/path/to/android-sdk gradle --offline --max-workers=1 :prose:testDebugUnitTest
 ```
 
-Expected: 28 tests, all `PASSED`, among the output `ADDON[jvm] planner fixtures: 348 checked, 0 mismatches []` and
+Expected: 33 tests, all `PASSED`, among the output `ADDON[jvm] planner fixtures: 348 checked, 0 mismatches []` and
 `ADDON[layoutlib][sdk=36] invariant: violations=0 [] ...`. Gradle skips the test task while neither the sources, the
 fixtures nor the corpus changed; add `--rerun` to the task to run it anyway. About 1.5 minutes here (4 cores, filled
 Gradle cache), nearly all of it in the tests; the reveal-invariant test and the reflow oracle take about 30 seconds

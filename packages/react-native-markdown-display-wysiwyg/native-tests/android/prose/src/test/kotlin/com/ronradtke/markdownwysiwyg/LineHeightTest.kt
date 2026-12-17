@@ -108,6 +108,98 @@ class LineHeightTest {
         assertEquals(listOf<String>(), wrong)
     }
 
+    /**
+     * Joining a paragraph with the next one whose line height differs (a heading line with body text). The text turns the
+     * next paragraph's span into an empty span at the joined paragraph's end, and DynamicLayout's text change reflow of
+     * the joined paragraph applies it; removing it re-lays out only the paragraph after. A replacement of the same length
+     * gets no span report at all, and a deletion away from the caret changes no decoration of the joined line, so only an
+     * explicit reflow of the joined paragraph keeps its first line at the heading's height. Both Editables, every way an
+     * edit arrives, before the spans of the new text come back from JS.
+     */
+    @Test
+    fun aJoinKeepsTheJoinedLinesHeight() {
+        // (text, offset of the line break the edit replaces, the core's wire spans of the text)
+        val docs = listOf(
+            Triple("# Head\nbody\nafter", 6, intArrayOf(MarkdownWire.HEADING, 0, 2, 6, 6, 1, 0)),
+            Triple("# Head\n\nafter", 6, intArrayOf(MarkdownWire.HEADING, 0, 2, 6, 6, 1, 0)),
+            Triple("Title\n=====\nbody\nend", 11, intArrayOf(MarkdownWire.HEADING, 0, 0, 5, 11, 1, 0)),
+            Triple("# T\n```\ncode\n```\nafter", 3, intArrayOf(MarkdownWire.HEADING, 0, 2, 3, 3, 1, 0, MarkdownWire.CODE_BLOCK, 4, 8, 13, 16, 0, 0)),
+            Triple("x\n## Two words\nplain text here\n# One\nz", 14, intArrayOf(MarkdownWire.HEADING, 2, 5, 14, 14, 2, 0, MarkdownWire.HEADING, 31, 33, 36, 36, 1, 0)),
+        )
+        val edits = listOf("setValue", "Editable.replace", "input connection", "delete away from the caret")
+        val stale = ArrayList<String>()
+        var cases = 0
+        for ((text, at, spans) in docs) for (platform in listOf(false, true)) for (how in edits) {
+            val view = MarkdownProseView(ctx)
+            if (platform) view.setEditableFactory(android.text.Editable.Factory.getInstance())
+            view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            view.setTextColor(Color.BLACK)
+            view.setFontSizeProp(16f)
+            view.setLineHeightProp(22f)
+            view.setInitialText(text)
+            view.setSpansProp(spans)
+            view.setSpansHashProp(MarkdownWire.fnv1a(text))
+            view.commitProps()
+            view.setSelection(text.length)
+            relayout(view, 1080)
+            when (how) {
+                "setValue" -> view.setValue(text.substring(0, at) + " " + text.substring(at + 1), view.eventCount)
+                "Editable.replace" -> view.text!!.replace(at, at + 1, " ")
+                "input connection" -> {
+                    val ic = view.onCreateInputConnection(EditorInfo())!!
+                    ic.setSelection(at, at + 1)
+                    ic.commitText(" ", 1)
+                }
+                else -> view.text!!.delete(at, at + 1)
+            }
+            relayout(view, 1080)
+            cases++
+            val name = if (platform) "platform Editable" else "MdEditable"
+            staleness(view)?.let { stale.add("'${text.replace("\n", "\\n")}' $name $how: $it") }
+        }
+        log("joins: $cases cases, stale ${stale.size} $stale")
+        assertEquals(40, cases)
+        assertEquals(listOf<String>(), stale)
+    }
+
+    /**
+     * One view shown every corpus document in turn through `setValue`, each followed by its spans from JS: a replacement
+     * of most of the text must leave one aligned span per paragraph and a layout equal to a fresh one, before and after
+     * the new spans arrive. Paragraph flags keep the spans on boundaries; spans that stretch over a replacement would not.
+     */
+    @Test
+    fun documentsReplacedBySetValueKeepTheirLineHeights() {
+        val docs = Corpus.fuzz.filter { it.text.isNotEmpty() }
+        val first = docs[0]
+        val view = newView(first.text, first.spans, first.hash, 22f)
+        view.setSelection(first.text.length)
+        val stale = ArrayList<String>()
+        fun check(label: String) {
+            relayout(view, 1080)
+            staleness(view)?.let { if (stale.size < 12) stale.add("$label: $it") }
+            val text = view.text!!
+            val value = text.toString()
+            val spans = text.getSpans(0, text.length, MdLineHeightSpan::class.java).map { text.getSpanStart(it) to text.getSpanEnd(it) }.sortedBy { it.first }
+            val paragraphs = ArrayList<Pair<Int, Int>>()
+            var start = 0
+            while (start < value.length) {
+                paragraphs.add(paragraph(value, start))
+                start = paragraphs.last().second
+            }
+            if (spans != paragraphs && stale.size < 12) stale.add("$label: line height spans $spans != paragraphs $paragraphs")
+        }
+        for (doc in docs.drop(1) + first) {
+            view.setValue(doc.text, view.eventCount)
+            check("${doc.name} before its spans")
+            view.setSpansProp(doc.spans)
+            view.setSpansHashProp(doc.hash)
+            view.commitProps()
+            check("${doc.name} with its spans")
+        }
+        log("setValue through ${docs.size} documents: stale ${stale.size} $stale")
+        assertEquals(listOf<String>(), stale)
+    }
+
     /** Each paragraph has exactly one line height span, which an edit of another paragraph leaves in place. */
     @Test
     fun oneSpanPerParagraphThroughEdits() {

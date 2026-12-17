@@ -334,6 +334,98 @@ class MdEditableTest {
         assertEquals("stale layouts", listOf<String>(), stale)
     }
 
+    /** A derived span whose margin on every line it covers follows where it ends (looked up in [host]): wide at [wideAt]. */
+    class EndMarginSpan(private val wideAt: Int) : MdLayoutSpan(), android.text.style.LeadingMarginSpan {
+        var host: Spanned? = null
+
+        override fun getLeadingMargin(first: Boolean): Int = if (host?.getSpanEnd(this) == wideAt) 600 else 0
+
+        override fun drawLeadingMargin(c: Canvas, p: Paint, x: Int, dir: Int, top: Int, baseline: Int, bottom: Int, text: CharSequence, start: Int, end: Int, first: Boolean, layout: android.text.Layout?) {}
+    }
+
+    /**
+     * A SPAN_PARAGRAPH span from the text start to the end of the paragraph whose line break a deletion removes: the text
+     * moves its end to the next paragraph boundary without a notification, and the report looks like a shift of its end.
+     * Its first paragraph is not in the text change reflow, and its margin follows the end, so only the forwarded report
+     * re-lays it out. The decoration's line heights are covered by the decorator as well; this span is not.
+     */
+    @Test
+    fun anEndTheEditMovesToAParagraphBoundaryReachesTheLayout() {
+        val first = "zero one two three four five six seven eight nine ten eleven twelve\n"
+        val text = first + "one one\ntwo two two\nthree"
+        val wideAt = first.length + 8
+        val results = listOf("platform" to Editable.Factory.getInstance(), "MdEditable" to MdEditable.Factory).map { (name, factory) ->
+            val view = EditText(ctx)
+            view.setEditableFactory(factory)
+            view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            view.setText(text, TextView.BufferType.EDITABLE)
+            val editable = view.text!!
+            val span = EndMarginSpan(wideAt).also { it.host = editable }
+            editable.setSpan(span, 0, wideAt, Spanned.SPAN_PARAGRAPH)
+            relayout(view, 1080)
+            val linesBefore = view.layout.getLineForOffset(first.length - 2)
+            editable.delete(wideAt - 1, wideAt)
+            assertTrue("$name: the end moved to the next boundary", editable.getSpanEnd(span) > wideAt)
+            relayout(view, 1080)
+            val fresh = ReflowCheck.fresh(view.layout, editable)
+            assertTrue("$name: the margin changes the first paragraph's lines ($linesBefore)", linesBefore > fresh.getLineForOffset(first.length - 2))
+            name to ReflowCheck.difference(view.layout, fresh)
+        }
+        log("end moved by the edit: $results")
+        assertNull("platform", results[0].second)
+        assertNull("MdEditable", results[1].second)
+    }
+
+    /**
+     * A text watcher of high priority that edits the text from onTextChanged, before DynamicLayout's ChangeWatcher sees
+     * the outer edit (TextWatcher forbids it; the platform's Editable then throws or goes stale in some cases itself).
+     * The outer edit's reports are then all forwarded, so MdEditable is never stale where the platform's Editable is
+     * exact. Every insert and delete position of a few texts, with and without line height.
+     */
+    @Test
+    fun anEditMadeBeforeTheLayoutSawTheOuterOneLeavesNoMdEditableOnlyStaleness() {
+        val texts = listOf("ab\ncd" to IntArray(0), "abc\ndefg\n" to IntArray(0), "one two\nthree\nfour" to IntArray(0), "# T\nbody\nend" to intArrayOf(MarkdownWire.HEADING, 0, 2, 3, 3, 1, 0))
+        fun after(text: String, spans: IntArray, lineHeight: Float, platform: Boolean, edit: (Editable) -> Unit): String? {
+            val view = newView(text, spans, MarkdownWire.fnv1a(text), 1080, lineHeight, platform)
+            var busy = false
+            val watcher = object : TextWatcher, android.text.NoCopySpan {
+                override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
+                    if (busy) return
+                    busy = true
+                    try {
+                        (s as Editable).append("^")
+                    } finally {
+                        busy = false
+                    }
+                }
+                override fun afterTextChanged(s: Editable) {}
+            }
+            view.text!!.setSpan(watcher, 0, view.text!!.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE or (255 shl Spanned.SPAN_PRIORITY_SHIFT))
+            try {
+                edit(view.text!!)
+                relayout(view, 1080)
+            } catch (error: RuntimeException) {
+                return "${error.javaClass.simpleName}"
+            }
+            return staleness(view)
+        }
+        var cases = 0
+        var platformStale = 0
+        val mdOnly = ArrayList<String>()
+        for ((text, spans) in texts) for (lineHeight in listOf(0f, 22f)) for (pos in 0..text.length) for (delete in listOf(false, true)) {
+            if (delete && pos == text.length) continue
+            val edit: (Editable) -> Unit = { if (delete) it.delete(pos, pos + 1) else it.insert(pos, "x") }
+            val platform = after(text, spans, lineHeight, true, edit)
+            val md = after(text, spans, lineHeight, false, edit)
+            cases++
+            if (platform != null) platformStale++
+            if (md != null && platform == null) mdOnly.add("'${text.replace("\n", "\\n")}' lh$lineHeight ${if (delete) "delete" else "insert"}@$pos: $md")
+        }
+        log("edits from a high priority onTextChanged: $cases cases, platform stale or throwing in $platformStale, MdEditable only ${mdOnly.size} $mdOnly")
+        assertEquals(listOf<String>(), mdOnly)
+    }
+
     /** Every instance field value of [obj], up its class hierarchy. */
     private fun fieldValues(obj: Any): List<Any?> {
         val values = ArrayList<Any?>()
@@ -392,5 +484,39 @@ class MdEditableTest {
         ic(view).commitText("z", 1)
         relayout(view, 480)
         assertNull(staleness(view))
+    }
+
+    private fun editorOf(view: TextView): Any = TextView::class.java.getDeclaredField("mEditor").apply { isAccessible = true }.get(view)!!
+
+    /**
+     * Stylus handwriting's insert mode (API 34+): InsertModeTransformationMethod shows a blank placeholder at the insertion
+     * point, and a delete just before it that brings the insertion point to a paragraph start moves the paragraph span
+     * behind the placeholder. DynamicLayout's text change reflow does not reach the placeholder's second line, and the
+     * reports the filter drops would have re-laid out the whole text there (every UpdateLayout report does in insert
+     * mode), so the line kept its old line height. Both Editables against a fresh layout of what they show.
+     */
+    @Test
+    fun anEditInHandwritingInsertModeStaysExact() {
+        val enter = editorOf(MarkdownProseView(ctx)).javaClass.getDeclaredMethod("enterInsertMode", Int::class.javaPrimitiveType).apply { isAccessible = true }
+        val exit = editorOf(MarkdownProseView(ctx)).javaClass.getDeclaredMethod("exitInsertMode").apply { isAccessible = true }
+        // (text, insertion point), each delete moves the insertion point onto a paragraph start
+        val cases = listOf("ab\ncd\nef" to 4, "ab\ncd" to 4, "ab\nc\nef" to 4, "# Head\nx\nbody text\nend" to 8)
+        val stale = ArrayList<String>()
+        for ((text, at) in cases) for (platform in listOf(false, true)) {
+            val view = newView(text, IntArray(0), MarkdownWire.fnv1a(text), 1080, 22f, platform)
+            assertTrue("enters insert mode", enter.invoke(editorOf(view), at) as Boolean)
+            relayout(view, 1080)
+            val shown = view.layout.text
+            assertTrue("shows a placeholder", shown.length > view.text!!.length)
+            ic(view).deleteSurroundingText(1, 0)
+            relayout(view, 1080)
+            val name = "'${text.replace("\n", "\\n")}' ${if (platform) "platform Editable" else "MdEditable"}"
+            ReflowCheck.difference(view.layout, ReflowCheck.fresh(view.layout, view.layout.text))?.let { stale.add("$name in insert mode: $it") }
+            exit.invoke(editorOf(view))
+            relayout(view, 1080)
+            staleness(view)?.let { stale.add("$name after insert mode: $it") }
+        }
+        log("insert mode: stale ${stale.size} $stale")
+        assertEquals(listOf<String>(), stale)
     }
 }
