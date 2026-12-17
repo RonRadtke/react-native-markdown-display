@@ -304,6 +304,38 @@ describe('block structure', () => {
         expect(buildMarkdownEditorModel(':::\n**x**\n:::', {markdownit: new MarkdownIt().use(container)}).lines.map(line => line.kind)).toEqual(['container-marker', 'paragraph', 'container-marker']);
     });
 
+    test('an inline plugin the span parser does not model stays raw source', () => {
+        const mark = (md: MarkdownIt): void => {
+            md.inline.ruler.before('emphasis', 'mark', (state, silent) => {
+                if (state.src.slice(state.pos, state.pos + 2) !== '==') {
+                    return false;
+                }
+
+                const end = state.src.indexOf('==', state.pos + 2);
+
+                if (end < 0) {
+                    return false;
+                }
+
+                if (!silent) {
+                    state.push('mark_open', 'mark', 1);
+                    state.push('text', '', 0).content = state.src.slice(state.pos + 2, end);
+                    state.push('mark_close', 'mark', -1);
+                }
+
+                state.pos = end + 2;
+
+                return true;
+            });
+        };
+        const md = new MarkdownIt().use(mark);
+        const source = 'a ==b== **c**';
+
+        // The renderer uses the plugin; the editor shows its markers and text as source, styling the rest as usual.
+        expect(md.render(source)).toContain('<mark>b</mark>');
+        expect(buildMarkdownSpans(source, {markdownit: md}).map(span => `${span.type}:${source.slice(span.start, span.end)}`)).toEqual(['bold:**c**']);
+    });
+
     test('deep or unclosed nesting does not exhaust the stack', () => {
         for (const source of ['['.repeat(20000) + ' x', '!['.repeat(20000), '[a'.repeat(20000), '> '.repeat(5000) + 'x', '- '.repeat(2000) + 'x']) {
             expect(() => buildMarkdownSpans(source)).not.toThrow();
