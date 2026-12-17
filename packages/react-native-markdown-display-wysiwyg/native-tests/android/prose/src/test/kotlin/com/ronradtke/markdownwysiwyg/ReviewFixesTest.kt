@@ -209,17 +209,32 @@ class ReviewFixesTest {
         val withLineHeight = lines(view)
         log("AND-3 lineHeight=30sp (${expected}px) hidden=${view.plan.hidden} lines=$withLineHeight")
         assertEquals(listOf("```js" to 0, "const a = 1;" to expected, "```" to 0, "after" to expected), withLineHeight)
-        // One span over the whole text that typing at either end keeps (a replaced paragraph span reflows the whole text).
+        // One span per paragraph, so a reflow stays in its paragraph; typing at either end keeps every span, and each
+        // still covers exactly its paragraph.
         val typed = newView(text, spans, lineHeightSp = 30f)
-        fun lineHeightSpans() = typed.text!!.getSpans(0, typed.text!!.length, MdLineHeightSpan::class.java).map { Triple(it, typed.text!!.getSpanStart(it), typed.text!!.getSpanEnd(it)) }
-        val span = lineHeightSpans().single().first
+        fun lineHeightSpans() = typed.text!!.getSpans(0, typed.text!!.length, MdLineHeightSpan::class.java).map { Triple(it, typed.text!!.getSpanStart(it), typed.text!!.getSpanEnd(it)) }.sortedBy { it.second }
+        fun paragraphs(): List<Pair<Int, Int>> {
+            val value = typed.text.toString()
+            val result = ArrayList<Pair<Int, Int>>()
+            var start = 0
+            while (start < value.length) {
+                val newline = value.indexOf('\n', start)
+                val end = if (newline < 0) value.length else newline + 1
+                result.add(start to end)
+                start = end
+            }
+            return result
+        }
+        assertEquals(paragraphs(), lineHeightSpans().map { it.second to it.third })
+        val before = lineHeightSpans().map { it.first }
         val ic = ic(typed)
         typed.setSelection(text.length)
         ic.commitText("!", 1)
         typed.setSelection(0)
         ic.commitText("> ", 1)
         log("AND-3 after typing at both ends: line height spans=${lineHeightSpans().map { it.second to it.third }}")
-        assertEquals(listOf(Triple(span, 0, typed.text!!.length)), lineHeightSpans())
+        assertEquals(paragraphs(), lineHeightSpans().map { it.second to it.third })
+        assertEquals(before, lineHeightSpans().map { it.first })
 
         // Without a line height the lines keep the font's height; removing the prop restores it.
         val plain = newView(text, spans)

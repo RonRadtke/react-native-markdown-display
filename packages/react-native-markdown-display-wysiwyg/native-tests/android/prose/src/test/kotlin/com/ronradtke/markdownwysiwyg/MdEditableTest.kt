@@ -138,7 +138,8 @@ class MdEditableTest {
     /**
      * On documents of 2k to 35k characters, with and without the lineHeight prop, at the start, in the middle and at the
      * end: no span change of a layout span reaches DynamicLayout, so a key reflows once for its text change plus once per
-     * layout span the decorator adds or removes, whatever follows the caret. The layout stays exact.
+     * layout span the decorator adds or removes, whatever follows the caret, each over a paragraph, not the document. The
+     * layout stays exact.
      */
     @Test
     fun aKeystrokeReachesTheLayoutOnlyThroughItsTextChange() {
@@ -172,6 +173,9 @@ class MdEditableTest {
                     log("$name: ${"%.2f".format(ms)} ms/key; over $keys keys: $counts")
                     assertEquals("$name: layout span changes reaching DynamicLayout", 0L, counts.layoutSpanChanged)
                     assertEquals("$name: reflows = text changes + layout span additions and removals", counts.textChanged + counts.layoutSpanAdded + counts.layoutSpanRemoved, counts.reflows)
+                    // Each reflow lays out the edited paragraph, not the document, with lineHeight as without it.
+                    val longestParagraph = view.text.toString().split('\n').maxOf { it.length } + 1
+                    assertTrue("$name: ${counts.laidOutChars} characters laid out, paragraphs up to $longestParagraph", counts.laidOutChars <= counts.reflows * longestParagraph)
                     relayout(view, 1080)
                     assertNull("$name: layout after the keys", staleness(view))
                 }

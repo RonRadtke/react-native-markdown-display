@@ -36,17 +36,15 @@ import java.lang.ref.WeakReference
  * notifications, so a notification sent while a public `setSpan` runs is never the edit's own report.
  *
  * The reasoning holds for spans laid out by the characters and paragraphs they cover. Reports of spans it does not cover
- * are forwarded too (an adversarial review found each with spans a test placed; the decoration creates none of them): an
- * empty span, a SPAN_PARAGRAPH span, which `change` moves to the next paragraph boundary unannounced, a WrapTogetherSpan
+ * are forwarded too (an adversarial review found each with spans a test placed): an empty span, a SPAN_PARAGRAPH span
+ * that `change` may have moved unannounced (one at the first paragraph boundary after an edit that replaced a line
+ * break: the decoration's line height spans are paragraph spans, so the next paragraph's is), a WrapTogetherSpan
  * that does not start and end at paragraph boundaries, since DynamicLayout widens a reflow to its bounds without going
  * back to a paragraph start, and a span whose end now closes a paragraph before the edit, since a span's height may
  * depend on where it ends (as IconMarginSpan's does) and that line was not reflowed. Not covered, because only a scan of
  * the whole text would find them: an empty LineHeightSpan or a WrapTogetherSpan off paragraph boundaries that the edit
  * does not report. DynamicLayout's own text change reflow is wrong for them, and the platform ends up exact only when
  * another span's report happens to reflow the same region.
- *
- * With the lineHeight prop every keystroke still reflows the whole document once: its span is a WrapTogetherSpan over the
- * whole text, so the text change reflow covers all of it.
  *
  * Replacing AppCompat's `EmojiEditableFactory` gives up emoji2's batching of EmojiSpan notifications (a performance
  * matter, only while EmojiCompat is loaded) and with it emoji2's full-document reflow at the end of each batch.
@@ -57,12 +55,16 @@ import java.lang.ref.WeakReference
  * `getSpans(int, int, Class)` and `removeSpan(Object)`. Other API levels are not checked.
  */
 class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
-    /** The replace in progress, set while `super.replace` runs; [depth] is the text watcher depth outside it. */
-    private class Edit(val depth: Int) {
+    /**
+     * The replace in progress, set while `super.replace` runs; [depth] is the text watcher depth outside it,
+     * [removesLineBreak] whether the replaced text holds a line break.
+     */
+    private class Edit(val depth: Int, val removesLineBreak: Boolean) {
         var changed = false
         var start = 0
         var newEnd = 0
         var delta = 0
+        var boundary = -1
     }
 
     private val watchers = ArrayList<LayoutWatcher>(2)
@@ -73,7 +75,9 @@ class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
 
     override fun replace(start: Int, end: Int, tb: CharSequence, tbstart: Int, tbend: Int): SpannableStringBuilder {
         val outer = edit
-        edit = Edit(textWatcherDepth)
+        var removesLineBreak = false
+        for (index in start until end) if (this[index] == '\n') removesLineBreak = true
+        edit = Edit(textWatcherDepth, removesLineBreak)
         try {
             return super.replace(start, end, tb, tbstart, tbend)
         } finally {
@@ -89,13 +93,24 @@ class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
         current.start = start
         current.newEnd = start + count
         current.delta = count - before
+        current.boundary = -1
+    }
+
+    /** The first paragraph boundary after the new text of [current], or the text's end. */
+    private fun boundaryAfter(current: Edit): Int {
+        if (current.boundary < 0) {
+            var index = current.newEnd
+            while (index < length && this[index] != '\n') index++
+            current.boundary = if (index < length) index + 1 else length
+        }
+        return current.boundary
     }
 
     /** Whether a span change notification only repeats the reflow the text change already made. */
     private fun redundant(what: Any?, ostart: Int, oend: Int, nstart: Int, nend: Int): Boolean {
         val current = edit ?: return false
         if (!current.changed || current.delta == 0 || what !is MdSpan || settingSpan > 0) return false
-        if (getSpanStart(what) != nstart || getSpanEnd(what) != nend || !followsItsCoverage(what, nstart, nend)) return false
+        if (getSpanStart(what) != nstart || getSpanEnd(what) != nend || !followsItsCoverage(what, nstart, nend, current)) return false
         val delta = current.delta
         if (nstart - ostart == delta && nend - oend == delta && nstart > current.newEnd) return true
         if (ostart != nstart || nstart > current.start) return false
@@ -106,10 +121,16 @@ class MdEditable(source: CharSequence) : SpannableStringBuilder(source) {
     }
 
     /** Whether [span] at [start, end) is laid out by what it covers alone, as the text change reflow sees it. */
-    private fun followsItsCoverage(span: MdSpan, start: Int, end: Int): Boolean {
-        // change() moves SPAN_PARAGRAPH spans to the next paragraph boundary without a notification; an empty span at a
-        // boundary is found by both paragraphs. A non-empty span also keeps the index reads below at 0 or above.
-        if (start == end || (getSpanFlags(span) and SPAN_PARAGRAPH) == SPAN_PARAGRAPH) return false
+    private fun followsItsCoverage(span: MdSpan, start: Int, end: Int, current: Edit): Boolean {
+        // An empty span at a paragraph boundary is found by both paragraphs. A non-empty span also keeps the index reads
+        // below at 0 or above.
+        if (start == end) return false
+        // change() moves a SPAN_PARAGRAPH bound in the replaced range to the first paragraph boundary after it, without a
+        // notification, so its report looks like a shift. Only a replaced line break puts a paragraph bound there.
+        if (current.removesLineBreak && (getSpanFlags(span) and SPAN_PARAGRAPH) == SPAN_PARAGRAPH) {
+            val boundary = boundaryAfter(current)
+            if (start == boundary || end == boundary) return false
+        }
         // DynamicLayout widens a reflow to a WrapTogetherSpan's bounds without going back to a paragraph start.
         return span !is WrapTogetherSpan || ((start == 0 || this[start - 1] == '\n') && (end == length || this[end - 1] == '\n'))
     }

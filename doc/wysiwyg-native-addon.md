@@ -128,10 +128,20 @@ How it was checked (`packages/.../native-tests/android`):
 
 What remains:
 
-- **`lineHeight` stays O(document).** Its span is a `LineHeightSpan`, which the platform treats as a
-  `WrapTogetherSpan`, over the whole text, so the one reflow per key re-lays out everything: 45 to 72 ms per key at
-  35,000 characters, 14 to 22 ms at 10,000 (`MdEditableTest`, two runs). One span per paragraph would bound it; the current design keeps one span so
-  collapsed lines stay collapsed (`ReviewFixesTest`, AND-3), so that is a design change, not a fix.
+- **`lineHeight` (decided: one span per paragraph).** A `LineHeightSpan` is a `WrapTogetherSpan`: `DynamicLayout`
+  re-lays out all of it on any edit inside it, so the former single span over the whole text made every key re-lay out
+  the document (45 to 72 ms per key at 35,000 characters). Each paragraph now has its own span, flagged
+  `SPAN_PARAGRAPH`, so `SpannableStringBuilder` keeps it on paragraph boundaries through every edit and removes it when
+  a replacement takes its whole paragraph; heading lines scale the height by the heading's font size, as on iOS
+  (before, Android squeezed a heading into a body line). With `lineHeight` a key now re-lays out its paragraph only:
+  3 to 10 ms per key at 35,000 characters, one reflow, 4 to 95 characters laid out per key (`MdEditableTest`; the test
+  bounds the characters laid out per reflow by the longest paragraph, with and without `lineHeight`). `LineHeightTest`
+  checks the height of all 1,936 lines of 334 documents (141 heading lines, 179 collapsed) and that each paragraph
+  keeps exactly one span through splits, joins and typing at both ends. The first version used `INCLUSIVE_EXCLUSIVE`
+  spans: a large replacement left them misaligned and empty until the decoration repaired them, and `ReflowOracleTest`
+  caught a stale layout with the platform's `Editable` as well as with `MdEditable`. The filter forwards a paragraph
+  span's report only where `change` can have moved it unannounced (at the first paragraph boundary after an edit that
+  replaced a line break), so typing and deleting within a paragraph stay at one reflow.
 - **emoji2:** replacing AppCompat's `EmojiEditableFactory` gives up emoji2's batching of EmojiSpan notifications while
   EmojiCompat is loaded, and with it emoji2's full-document reflow at the end of each batch (from its bytecode;
   EmojiCompat is not loaded on layoutlib).
@@ -161,14 +171,24 @@ on the core's styled source (or, if it is worth the effort, a WebView engine suc
 spike showed working in Chromium but never in WebKit or Android System WebView). The core's own rich mode has its
 checklist in `doc/wysiwyg-device-checklist.md`.
 
-## Open decisions for the owner
+## Decisions of the owner (2026-12-17)
 
-1. Package name and minimum React Native version (now `@ronradtke/react-native-markdown-display-wysiwyg`,
-   React Native 0.82 or newer, New Architecture only).
-2. Screen readers hear raw markdown in the native views. Accept it, or fund a mapping layer.
-3. `markdownit` plugins: the native views apply whatever spans the core reports, so plugins that the core's span
-   parser models work; block plugins it does not model stay visible source.
-4. Combining the add-on with the grids: `richInputComponent` currently replaces the grid input, so tables stay styled
-   source in the native view.
-5. Android with `lineHeight` on long documents (see "Android typing cost"): one line-height span per paragraph, a
-   size limit above which `lineHeight` is ignored, or accept the cost.
+1. Package name `@ronradtke/react-native-markdown-display-wysiwyg`, React Native 0.82 or newer, New Architecture
+   only: accepted.
+2. Screen readers hear raw markdown in the native views: accepted; a mapping layer only if someone needs it.
+3. `markdownit` plugins: the renderer (`Markdown`, `MarkdownPreview`) uses them as before. The editor, JavaScript and
+   native alike, takes the block structure from the same markdown-it instance and styles inline text with
+   markdown-it's core rules, so syntax the span parser does not model, such as an inline plugin's `==mark==`, stays
+   raw markdown with its symbols: accepted (`__tests__/markdownSpans.test.ts`, "an inline plugin the span parser does
+   not model stays raw source").
+4. The add-on with grids: `richInputComponent` replaces the grid input, so tables stay styled source in the native
+   view; the owner tests it on devices (checklist in the add-on README).
+5. Android with `lineHeight` on long documents: one span per paragraph; done (see "Android typing cost").
+
+## Open points
+
+- Heading font sizes differ between the native ports: iOS divides the core's heading sizes (26/22/19/17/16/15) by a
+  14 point body (`ios/MDWTextStorage.mm`, React Native's default size), Android by a 16 point body
+  (`android/.../ProseDecorator.kt`), and Android's body defaults to the EditText theme's size, not 14. An H1 is 1.86
+  times the body on iOS and 1.63 times on Android. Which base is right is a decision; it changes the size of every
+  heading on one platform.

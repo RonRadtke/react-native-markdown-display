@@ -107,6 +107,9 @@ Run per platform: gate B on iOS, gate N on Android (a React Native 0.84 app with
       internally.
 - [ ] In Expo Go the input falls back to `MarkdownStyledTextInput` with one warning.
 - [ ] VoiceOver and TalkBack: record what is read.
+- [ ] With `richInputComponent={MarkdownWysiwygInput}`, tables are styled source, not grids: check that this is
+      acceptable in the app (`MarkdownEditor tableEditing="grid"` applies only to the core's input).
+- [ ] With `lineHeight` set, headings get a proportionally taller line on both platforms and nothing overlaps.
 
 A platform that passes uses the native view. A platform that fails falls back to gate A (the CodeMirror WebView engine);
 if that fails too, it stays on the core's styled-source input.
@@ -129,8 +132,9 @@ if that fails too, it stays on the core's styled-source input.
   the caret (310 to 350 ms in the middle and about 730 ms at the start of 35,000 characters on layoutlib). The view's
   own `Editable` (`MdEditable`) drops those redundant notifications: one reflow per key, plus one per layout span the
   decoration adds or removes, 7 to 15 ms at 35,000 characters, with the layout checked against a fresh one after 2,511
-  random operations (`native-tests/android`). With `lineHeight` set, a key still re-lays out the whole document once
-  (45 to 72 ms at 35,000 characters, 14 to 22 ms at 10,000), because the line height is one span over the whole text. The view replaces AppCompat's emoji2 `Editable`; with EmojiCompat loaded
+  random operations (`native-tests/android`). The line height is one span per paragraph, so with `lineHeight` set a
+  key re-lays out its paragraph only (3 to 10 ms at 35,000 characters, against 45 to 72 ms with one span over the
+  whole text). The view replaces AppCompat's emoji2 `Editable`; with EmojiCompat loaded
   that changes how emoji spans are batched. Phones and API levels other than 36 are unverified
   (`doc/wysiwyg-native-addon.md`, "Android typing cost").
 - **Selection race.** `setSelection` carries no event count (the design's `setSelection(start, end, eventCount)` needs

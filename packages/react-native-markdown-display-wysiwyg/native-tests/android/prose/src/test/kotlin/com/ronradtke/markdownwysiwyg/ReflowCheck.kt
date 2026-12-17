@@ -20,7 +20,10 @@ object ReflowCheck {
         val layoutSpanAdded = values[7]
         val layoutSpanRemoved = values[9]
 
-        override fun toString() = "reflows $reflows (%.2f ms), textChanged $textChanged, onSpanChanged(UpdateLayout) $layoutSpanChanged, onSpanAdded(UL) $layoutSpanAdded, onSpanRemoved(UL) $layoutSpanRemoved".format(reflowNanos / 1e6)
+        /** Characters the reflows laid out, after DynamicLayout widened each to whole paragraphs and WrapTogetherSpans. */
+        val laidOutChars = values[10]
+
+        override fun toString() = "reflows $reflows (%.2f ms, $laidOutChars characters), textChanged $textChanged, onSpanChanged(UpdateLayout) $layoutSpanChanged, onSpanAdded(UL) $layoutSpanAdded, onSpanRemoved(UL) $layoutSpanRemoved".format(reflowNanos / 1e6)
     }
 
     fun reset() {

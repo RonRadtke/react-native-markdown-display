@@ -12,6 +12,7 @@ public final class Counters {
     public static long spanAddedLayout;
     public static long spanRemoved;
     public static long spanRemovedLayout;
+    public static long laidOutChars;
     private static long started;
 
     private static final ClassValue<Boolean> UPDATE_LAYOUT = new ClassValue<Boolean>() {
@@ -44,6 +45,11 @@ public final class Counters {
         reflowNanos += System.nanoTime() - started;
     }
 
+    /** A StaticLayout builder set to lay out [start, end), which DynamicLayout.reflow does after widening its region. */
+    public static void laidOut(int start, int end) {
+        laidOutChars += end - start;
+    }
+
     public static void textChanged() { textChanged++; }
 
     public static void spanChanged(Object what) {
@@ -62,11 +68,11 @@ public final class Counters {
     }
 
     public static void reset() {
-        reflows = reflowAfterChars = reflowNanos = textChanged = spanChanged = spanChangedLayout = spanAdded = spanAddedLayout = spanRemoved = spanRemovedLayout = 0;
+        reflows = reflowAfterChars = reflowNanos = textChanged = spanChanged = spanChangedLayout = spanAdded = spanAddedLayout = spanRemoved = spanRemovedLayout = laidOutChars = 0;
     }
 
-    /** reflows, reflowAfterChars, reflowNanos, textChanged, spanChanged, spanChangedLayout, spanAdded, spanAddedLayout, spanRemoved, spanRemovedLayout */
+    /** reflows, reflowAfterChars, reflowNanos, textChanged, spanChanged, spanChangedLayout, spanAdded, spanAddedLayout, spanRemoved, spanRemovedLayout, laidOutChars */
     public static long[] snapshot() {
-        return new long[] {reflows, reflowAfterChars, reflowNanos, textChanged, spanChanged, spanChangedLayout, spanAdded, spanAddedLayout, spanRemoved, spanRemovedLayout};
+        return new long[] {reflows, reflowAfterChars, reflowNanos, textChanged, spanChanged, spanChangedLayout, spanAdded, spanAddedLayout, spanRemoved, spanRemovedLayout, laidOutChars};
     }
 }

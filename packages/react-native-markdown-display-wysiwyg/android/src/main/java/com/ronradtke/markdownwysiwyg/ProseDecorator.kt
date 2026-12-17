@@ -5,6 +5,7 @@ import android.text.Spannable
 import android.text.Spanned
 import android.text.TextPaint
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /** Colors (ARGB) and sizes (px) of the decorations; [lineHeight] 0 keeps the font's line height. */
 data class ProseStyle(val syntaxColor: Int, val linkColor: Int, val codeBackgroundColor: Int, val quoteBarColor: Int, val quoteMargin: Int, val quoteBarWidth: Int, val ruleThickness: Int, val lineHeight: Int)
@@ -49,8 +50,9 @@ class ProseDecorator {
         for (stale in current.values) text.removeSpan(stale.span)
         for (decoration in missing) {
             val span = create(decoration, style)
-            // The line height covers the whole text and grows with typing at either end, so a keystroke does not replace it.
-            val flags = if (decoration.kind == LINE_HEIGHT) Spanned.SPAN_INCLUSIVE_INCLUSIVE else Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            // A paragraph's line height is a paragraph span: the text keeps it on paragraph boundaries through every edit,
+            // and removes it when a replacement takes its whole paragraph, so DynamicLayout never sees it misaligned.
+            val flags = if (decoration.kind == LINE_HEIGHT) Spanned.SPAN_PARAGRAPH else Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
             text.setSpan(span, decoration.start, decoration.end, flags or (priority(decoration.kind) shl Spanned.SPAN_PRIORITY_SHIFT))
             next.add(Applied(span, decoration.kind, decoration.param))
         }
@@ -116,6 +118,36 @@ class ProseDecorator {
             return false
         }
 
+        /**
+         * One line height per paragraph, scaled on heading lines by the heading's font size, as on iOS. A LineHeightSpan is
+         * a WrapTogetherSpan: DynamicLayout re-lays out all of it on any edit inside it, so a span over the whole text
+         * made every keystroke re-lay out the document.
+         */
+        private fun addLineHeights(text: CharSequence, spans: IntArray, lineHeight: Int, add: (Int, Int, Int, Int) -> Unit) {
+            val length = text.length
+            fun paragraphEnd(offset: Int): Int = PlanDecorations.lineEnd(text, offset).let { if (it < length) it + 1 else it }
+            val headings = HashMap<Int, Int>()
+            var index = 0
+            while (index + MarkdownWire.STRIDE <= spans.size) {
+                if (spans[index] == MarkdownWire.HEADING) {
+                    var line = PlanDecorations.lineStart(text, spans[index + 1])
+                    val end = paragraphEnd(maxOf(spans[index + 1], spans[index + 4] - 1))
+                    while (line < end) {
+                        headings[line] = spans[index + 5].coerceIn(1, 6)
+                        line = paragraphEnd(line)
+                    }
+                }
+                index += MarkdownWire.STRIDE
+            }
+            var paragraph = 0
+            while (paragraph < length) {
+                val end = paragraphEnd(paragraph)
+                val level = headings[paragraph]
+                add(LINE_HEIGHT, paragraph, end, if (level == null) lineHeight else (lineHeight * HEADING_SIZES[level - 1]).roundToInt())
+                paragraph = end
+            }
+        }
+
         /** The decorations of [text] for its wire [spans] and the reveal [plan]; [paint] measures list markers. */
         fun decorations(text: CharSequence, spans: IntArray, plan: DecorationPlan, style: ProseStyle, paint: TextPaint): LinkedHashSet<Decoration> {
             val wanted = LinkedHashSet<Decoration>()
@@ -146,7 +178,7 @@ class ProseDecorator {
                     }
                 }
             }
-            if (style.lineHeight > 0) add(LINE_HEIGHT, 0, length, style.lineHeight)
+            if (style.lineHeight > 0) addLineHeights(text, spans, style.lineHeight, ::add)
             for (range in plan.revealed) add(DIM, range.start, range.end, style.syntaxColor)
             for (offset in plan.bullets) add(BULLET, offset, offset + 1)
 

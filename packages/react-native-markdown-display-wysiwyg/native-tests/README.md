@@ -34,8 +34,9 @@ documents come from fixed mulberry32 seeds.
 A Gradle project with two modules. `:prose` compiles the Kotlin files of `../android/src/main/java` where they lie,
 all except `MarkdownProseViewManager.kt`, and runs JUnit tests on layoutlib through Paparazzi 2.0.0-alpha05
 (layoutlib 16.2.1, SDK 36), with AGP 8.13.2 and Kotlin 2.3.0. `:reflow-agent` builds a java agent (ASM 9.8) that every
-test JVM of `:prose` runs with: it counts `DynamicLayout.reflow` and the callbacks of `DynamicLayout`'s ChangeWatcher in
-layoutlib's framework classes, so tests can assert how often an edit re-lays out text.
+test JVM of `:prose` runs with: it counts `DynamicLayout.reflow`, the characters each reflow lays out after widening
+its region, and the callbacks of `DynamicLayout`'s ChangeWatcher in layoutlib's framework classes, so tests can assert
+how often and how much an edit re-lays out.
 
 What it proves:
 
@@ -57,11 +58,14 @@ What it proves:
   (`getSpans`, `getSpanStart`/`End`/`Flags`, `nextSpanTransition`, `removeSpan` across width changes, `setText` and
   copies); on documents of 2k to 35k characters, with and without `lineHeight`, typing at the start, in the middle and
   at the end and deleting in the middle and at the end (40 configurations), no span change of a layout span reaches
-  `DynamicLayout` and a key reflows once per text change plus once per layout span the decoration adds or removes (a
+  `DynamicLayout` and a key reflows once per text change plus once per layout span the decoration adds or removes, each
+  over no more than a paragraph (a
   control with the platform's `Editable` counts 267 reflows for one key); the regressions of the reflow filter's
   reviews (a span watcher's move during an edit reaches the layout; a wrapper copied into another text stays inert);
   and the reports the filter must forward because its reasoning does not cover them (spans a test places: an
   end-dependent span, WrapTogetherSpans off paragraph boundaries, a SPAN_PARAGRAPH span, a span of another kind).
+- `LineHeightTest`: with `lineHeight`, every line of 334 documents has its paragraph's height (heading lines scaled by
+  the heading's size, collapsed lines none), and each paragraph keeps exactly one line height span through edits.
 - `ReflowOracleTest`: after each of 2,511 random operations the view's layout equals a fresh layout of its text, with
   the view's `Editable` and with the platform's; a control run that hides span moves from the layout must be caught.
 - `KeystrokeProfileTest` only measures and logs where a keystroke's time goes, and what a key costs by caret position
@@ -92,7 +96,7 @@ cd android
 ANDROID_HOME=/path/to/android-sdk gradle --offline --max-workers=1 :prose:testDebugUnitTest
 ```
 
-Expected: 26 tests, all `PASSED`, among the output `ADDON[jvm] planner fixtures: 348 checked, 0 mismatches []` and
+Expected: 28 tests, all `PASSED`, among the output `ADDON[jvm] planner fixtures: 348 checked, 0 mismatches []` and
 `ADDON[layoutlib][sdk=36] invariant: violations=0 [] ...`. Gradle skips the test task while neither the sources, the
 fixtures nor the corpus changed; add `--rerun` to the task to run it anyway. About 1.5 minutes here (4 cores, filled
 Gradle cache), nearly all of it in the tests; the reveal-invariant test and the reflow oracle take about 30 seconds

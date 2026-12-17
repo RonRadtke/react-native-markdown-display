@@ -9,15 +9,19 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
-/** Counts DynamicLayout.reflow and DynamicLayout$ChangeWatcher callbacks by injecting static calls into reflowagent.Counters. */
+/**
+ * Counts DynamicLayout.reflow, the characters it lays out and DynamicLayout$ChangeWatcher callbacks by injecting static
+ * calls into reflowagent.Counters.
+ */
 public final class Agent {
     private static final String COUNTERS = "reflowagent/Counters";
+    private static final String BUILDER = "android/text/StaticLayout$Builder";
 
     public static void premain(String args, Instrumentation inst) {
         inst.addTransformer(new ClassFileTransformer() {
             @Override
             public byte[] transform(ClassLoader loader, String name, Class<?> redefined, ProtectionDomain domain, byte[] bytes) {
-                if (!"android/text/DynamicLayout".equals(name) && !"android/text/DynamicLayout$ChangeWatcher".equals(name)) return null;
+                if (!"android/text/DynamicLayout".equals(name) && !"android/text/DynamicLayout$ChangeWatcher".equals(name) && !BUILDER.equals(name)) return null;
                 try {
                     ClassReader reader = new ClassReader(bytes);
                     ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
@@ -58,6 +62,23 @@ public final class Agent {
                     public void visitInsn(int opcode) {
                         if (opcode == Opcodes.RETURN) super.visitMethodInsn(Opcodes.INVOKESTATIC, COUNTERS, "reflowExit", "()V", false);
                         super.visitInsn(opcode);
+                    }
+                };
+            }
+            // DynamicLayout.reflow lays out the region it widened to paragraphs and WrapTogetherSpans through a builder:
+            // obtain(text, start, end, paint, width) the first time, setText(text, start, end) on its cached one after.
+            if (owner.equals(BUILDER)) {
+                final int startSlot;
+                if (name.equals("obtain") && descriptor.equals("(Ljava/lang/CharSequence;IILandroid/text/TextPaint;I)Landroid/text/StaticLayout$Builder;")) startSlot = 1;
+                else if (name.equals("setText") && descriptor.equals("(Ljava/lang/CharSequence;II)Landroid/text/StaticLayout$Builder;")) startSlot = 2;
+                else return mv;
+                return new MethodVisitor(Opcodes.ASM9, mv) {
+                    @Override
+                    public void visitCode() {
+                        super.visitCode();
+                        super.visitVarInsn(Opcodes.ILOAD, startSlot);
+                        super.visitVarInsn(Opcodes.ILOAD, startSlot + 1);
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, COUNTERS, "laidOut", "(II)V", false);
                     }
                 };
             }
