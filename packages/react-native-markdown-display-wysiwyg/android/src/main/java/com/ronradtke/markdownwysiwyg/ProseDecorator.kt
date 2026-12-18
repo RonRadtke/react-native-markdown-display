@@ -52,8 +52,8 @@ class ProseDecorator {
             if (kept != null) next.add(kept) else missing.add(decoration)
         }
         // SpannableStringBuilder keeps its spans sorted by start and re-indexes every span after the one it inserts or
-        // removes: removing from the last start down and adding from the first start up keeps that tail short, which on
-        // the first decoration of a long document is most of the time apply takes.
+        // removes: adding from the first start up keeps that tail short (about half the first decoration of a long
+        // document), removing from the last start down does the same when many spans go at once (lineHeight switched off).
         for (stale in current.entries.sortedByDescending { it.key.start }) text.removeSpan(stale.value.span)
         missing.sortBy { it.start }
         val keptCount = next.size

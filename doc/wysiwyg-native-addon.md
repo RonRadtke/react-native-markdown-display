@@ -134,29 +134,54 @@ How it was checked (`packages/.../native-tests/android`):
     `Editable` too: the text turns that paragraph's span into an empty span at the joined paragraph's end, the text
     change reflow applies it, and with no length change nothing reports the joined span. The decorator now sets the
     joined paragraph's span again when it removes such an empty span (`LineHeightTest.aJoinKeepsTheJoinedLinesHeight`:
-    5 documents, 4 ways to edit, both `Editable`s; 30 of 40 were stale before).
+    5 documents, 4 ways to edit, both `Editable`s; 30 of 40 were stale before). A join costs a bounded number of
+    reflows (`MdEditableTest.aJoinReLaysOutOnlyTheParagraphsAroundIt`: 10 reflows and 1,031 characters laid out for a
+    backspace join at every document size; a variant that set every line height span again re-laid out 140,000
+    characters per join at 35,000).
   - In handwriting insert mode (API 34 and later), a delete that brought the insertion point to a paragraph start
     left the placeholder's second line at the old height, with `MdEditable` only (5 of 1,152 operations): the text
     change reflow does not follow the placeholder, and there every report the filter drops would have re-laid out the
     whole text. An edit in insert mode whose reports were dropped now gets one whole-text reflow
-    (`MdEditableTest.anEditInHandwritingInsertModeStaysExact`). Insert mode costs one reflow of the document per key.
+    (`MdEditableTest.anEditInHandwritingInsertModeStaysExact`). Insert mode costs one reflow of the document per key:
+    54 to 79 ms at 35,019 characters, where the platform's `Editable` takes about 142 seconds per key, because each of
+    its 2,453 span reports re-lays out the whole text there.
   - A text watcher that edits the text from `onTextChanged`, which `TextWatcher` forbids, left 21 of 184 edits stale
     with `MdEditable` only (the platform's `Editable` throws or goes stale in 151 of them itself). An edit overtaken
     like that now forwards all its reports (`anEditMadeBeforeTheLayoutSawTheOuterOneLeavesNoMdEditableOnlyStaleness`;
-    in the earlier suite's nested-edit mode MdEditable-only stale went from 9 to 0, the 118 shared ones stay).
+    in the earlier suite's nested-edit mode MdEditable-only stale went from 9 to 0, the 118 shared ones stay). An
+    edit a listener makes from `afterTextChanged`, as autoformatting does, keeps the filter
+    (`anAutoformatInAfterTextChangedKeepsTheFilter`).
   - The first decoration of a long document took about twice as long (35,019 characters with `lineHeight`: about
     330 ms against 169 ms with the single span, the reviewer's timing on layoutlib). `SpannableStringBuilder.setSpan`
-    keeps its spans sorted by start and re-indexes everything after an insertion; the decorator now removes from the
-    last start down and adds from the first start up. Timed in one JVM, interleaved, medians of six: 301 to 143 ms
+    keeps its spans sorted by start and re-indexes everything after an insertion; the decorator now adds from the
+    first start up and removes from the last start down. Timed in one JVM, interleaved, medians of six: 301 to 143 ms
     with `lineHeight`, 170 to 97 ms without (10,093 characters: 32 to 20 ms and 20 to 15 ms); a keystroke costs the
-    same as before. Switching `lineHeight` on or off on a laid-out 35,019-character view stays at about 240 ms
-    (35 ms with the single span): every paragraph's span is added or removed among the others and re-lays out its
-    paragraph. That is accepted, since the prop rarely changes.
+    same as before. The gain comes from the order of the additions; the order of the removals helps when `lineHeight`
+    is switched off (the decorator alone: 123 to 103 ms). Switching `lineHeight` on or off on a laid-out
+    35,019-character view stays at about 240 ms (35 ms with the single span): every paragraph's span is added or
+    removed among the others and re-lays out its paragraph. That is accepted, since the prop rarely changes.
   Mutation testing found the filter's guard for a paragraph span's moved end caught only by one random oracle
   operation; `anEndTheEditMovesToAParagraphBoundaryReachesTheLayout` now catches it with a span whose margin follows
   its end. Giving the line height spans `INCLUSIVE` flags instead of paragraph flags is still caught only by one oracle
   operation; `documentsReplacedBySetValueKeepTheirLineHeights` (330 whole-document `setValue`s) passes with that
   mutant too.
+- A review of those fixes (two adversarial agents) found no stale layout from them: 4,211 joins of seven kinds,
+  undo and redo included, with both `Editable`s; no pixel difference from the sorted order in 11,594 states; the
+  overtaken-edit rule never fires on a normal path (0 of 26,294 replaces from production paths, `afterTextChanged`
+  edits, input filters, IME batch edits, paste and undo included); in insert mode 0 of 1,152 twin operations and 0 of
+  5,173 attack operations stale with `MdEditable` only, against a fresh layout of what the view shows. It found three
+  test gaps, now closed: no test bounded the cost of a join or noticed the overtaken-edit rule firing after an allowed
+  edit, and the commit message credited both sort orders with the first-decoration gain.
+- It also found an Android bug: a pure insertion moves spans whose start is a point at the insertion offset (the
+  cursor's) behind the new text but leaves a paragraph or inclusive start there, and `SpannableStringBuilder` does
+  not restore its order by start afterwards, so `getSpans` prunes its interval tree wrongly and misses that span until
+  the next `setSpan` or `removeSpan` (shown on a dump of its private arrays). With `lineHeight`, inserting several
+  lines at a paragraph start the caret was moved onto hits it: in 528 of 768 such inserts the text change reflow laid
+  out the new lines without their height, with either `Editable`; the decoration's own span changes in the same edit
+  repair it, and no layout was stale afterwards (`LineHeightTest.anInsertAtAParagraphStartTheCaretMovedOntoStaysExact`).
+  A span a test placed with an inclusive start at the cursor showed the same bug as a lasting stale line with
+  `MdEditable` only; with the platform's `Editable` the tree happened to keep that span at its root. No workaround
+  is built: one would re-sort the span array on every keystroke.
 
 What remains:
 

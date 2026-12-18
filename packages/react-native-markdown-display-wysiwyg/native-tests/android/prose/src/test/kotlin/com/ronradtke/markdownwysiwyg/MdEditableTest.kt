@@ -184,6 +184,51 @@ class MdEditableTest {
     }
 
     /**
+     * What joining two paragraphs costs with line heights: the decorator re-sets only the joined paragraph's kept span
+     * and the filter forwards only the reports it cannot prove redundant, so a join re-lays out the paragraphs around it,
+     * not the document (a variant that re-sets every line height span re-laid out 140,000 characters per join at 35k).
+     */
+    @Test
+    fun aJoinReLaysOutOnlyTheParagraphsAroundIt() {
+        val over = ArrayList<String>()
+        fun measure(name: String, view: MarkdownProseView, maxReflows: Long, maxLayoutSpanChanges: Long, edit: () -> Unit) {
+            relayout(view, 1080)
+            ReflowCheck.reset()
+            edit()
+            val counts = ReflowCheck.counts()
+            relayout(view, 1080)
+            log("join cost, $name: $counts")
+            assertNull("$name: layout after the join", staleness(view))
+            if (counts.reflows > maxReflows || counts.layoutSpanChanged > maxLayoutSpanChanges) over.add("$name: $counts")
+        }
+        for (perf in Corpus.perf) {
+            val text = perf.text
+            // The first paragraph start after the perf offset whose paragraph and predecessor are not blank.
+            var start = text.indexOf('\n', perf.offset) + 1
+            while (start < text.length && (text[start] == '\n' || text[start - 2] == '\n')) start = text.indexOf('\n', start) + 1
+            for (lineHeight in listOf(0f, 22f)) {
+                val name = "${text.length} chars, lineHeight $lineHeight"
+                var view = perfView(perf, lineHeight)
+                view.setSelection(start)
+                measure("$name, backspace at a paragraph start", view, 12, 3) { ic(view).deleteSurroundingText(1, 0) }
+                view = perfView(perf, lineHeight)
+                view.setSelection(start)
+                measure("$name, a space over the line break", view, 12, 3) {
+                    val ic = ic(view)
+                    ic.setSelection(start - 1, start)
+                    ic.commitText(" ", 1)
+                }
+            }
+        }
+        // A join that changes the joined paragraph's line height re-adds its span; nothing is set again besides.
+        val text = "body\n# Title\nend"
+        val view = newView(text, intArrayOf(MarkdownWire.HEADING, 5, 7, 12, 12, 1, 0), MarkdownWire.fnv1a(text), 1080, 22f)
+        view.setSelection(5)
+        measure("'body\\n# Title\\nend', backspace at the heading", view, 9, 2) { ic(view).deleteSurroundingText(1, 0) }
+        assertEquals("joins over their bound", listOf<String>(), over)
+    }
+
+    /**
      * A SpanWatcher moves a derived layout span by the edit's length change from inside SpannableStringBuilder's own
      * report of the edit (review finding R1): a real move with the shape of a pure shift. It must reach the layout.
      */
@@ -424,6 +469,42 @@ class MdEditableTest {
         }
         log("edits from a high priority onTextChanged: $cases cases, platform stale or throwing in $platformStale, MdEditable only ${mdOnly.size} $mdOnly")
         assertEquals(listOf<String>(), mdOnly)
+    }
+
+    /**
+     * An autoformat listener that rewrites "--" into a dash from afterTextChanged, as apps do (allowed: the layout has seen
+     * the edit's text change by then). Its replace must not count as overtaking the edit, so neither edit forwards the
+     * reports of the layout spans after the caret.
+     */
+    @Test
+    fun anAutoformatInAfterTextChangedKeepsTheFilter() {
+        for (perf in Corpus.perf.sortedBy { it.text.length }.take(2)) for (lineHeight in listOf(0f, 22f)) {
+            val view = perfView(perf, lineHeight)
+            var rewrites = 0
+            view.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable) {
+                    val caret = android.text.Selection.getSelectionEnd(s)
+                    if (caret >= 2 && s[caret - 1] == '-' && s[caret - 2] == '-') {
+                        rewrites++
+                        s.replace(caret - 2, caret, "\u2014")
+                    }
+                }
+            })
+            view.setSelection(perf.offset)
+            ic(view).commitText("-", 1)
+            relayout(view, 1080)
+            ReflowCheck.reset()
+            ic(view).commitText("-", 1)
+            val counts = ReflowCheck.counts()
+            relayout(view, 1080)
+            val name = "${perf.text.length} chars, lineHeight $lineHeight"
+            log("autoformat in afterTextChanged, $name: $counts")
+            assertEquals("$name: the listener rewrote", 1, rewrites)
+            assertEquals("$name: layout span changes reaching DynamicLayout", 0L, counts.layoutSpanChanged)
+            assertNull("$name: layout", staleness(view))
+        }
     }
 
     /** Every instance field value of [obj], up its class hierarchy. */

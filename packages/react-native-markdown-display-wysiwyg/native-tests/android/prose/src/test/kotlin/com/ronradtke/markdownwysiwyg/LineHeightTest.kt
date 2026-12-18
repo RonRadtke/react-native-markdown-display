@@ -31,8 +31,9 @@ class LineHeightTest {
     /** Heading font sizes relative to the body, as the decoration draws them (26/22/19/17/16/15 at 16). */
     private val headingScale = floatArrayOf(26f / 16, 22f / 16, 19f / 16, 17f / 16, 16f / 16, 15f / 16)
 
-    private fun newView(text: String, spans: IntArray, hash: Int, lineHeightSp: Float): MarkdownProseView {
+    private fun newView(text: String, spans: IntArray, hash: Int, lineHeightSp: Float, platformFactory: Boolean = false): MarkdownProseView {
         val view = MarkdownProseView(ctx)
+        if (platformFactory) view.setEditableFactory(android.text.Editable.Factory.getInstance())
         view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         view.setTextColor(Color.BLACK)
         view.setFontSizeProp(16f)
@@ -197,6 +198,50 @@ class LineHeightTest {
             check("${doc.name} with its spans")
         }
         log("setValue through ${docs.size} documents: stale ${stale.size} $stale")
+        assertEquals(listOf<String>(), stale)
+    }
+
+    /**
+     * SpannableStringBuilder bug: a pure insertion moves spans whose start is a point at the insertion offset (the cursor)
+     * behind the new text but leaves a paragraph start there, without restoring its order by start, so `getSpans` can
+     * miss that paragraph's line height span until the next setSpan or removeSpan. It needs the cursor before the span
+     * in the builder's array, as after moving the caret rightwards onto a paragraph start. DynamicLayout's text change
+     * reflow can then lay out the inserted lines without their height; the decoration's own span changes in the same
+     * edit restore the order and re-lay them out. Both Editables, before the spans of the new text arrive.
+     */
+    @Test
+    fun anInsertAtAParagraphStartTheCaretMovedOntoStaysExact() {
+        val docs = Corpus.fuzz.filter { it.text.count { c -> c == '\n' } >= 3 }.take(15)
+        var cases = 0
+        var missedAtTextChange = 0
+        val stale = ArrayList<String>()
+        for (doc in docs) for (platform in listOf(false, true)) for (viaInputConnection in listOf(false, true)) {
+            for (p in (1 until doc.text.length).filter { doc.text[it - 1] == '\n' }.take(6)) for (insert in listOf("abc\ndef", "x\ny\nz", "one two three\nfour")) {
+                val view = newView(doc.text, doc.spans, doc.hash, 22f, platform)
+                view.setSelection(p - 1)
+                view.setSelection(p)
+                relayout(view, 1080)
+                val text = view.text!!
+                var missed = false
+                val probe = object : android.text.TextWatcher, android.text.NoCopySpan {
+                    override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
+                        val atStart = text.getSpans(0, text.length, MdLineHeightSpan::class.java).count { text.getSpanStart(it) == p }
+                        if (text.getSpans(p, p + 1, MdLineHeightSpan::class.java).count { text.getSpanStart(it) == p } != atStart) missed = true
+                    }
+                    override fun afterTextChanged(s: android.text.Editable) {}
+                }
+                text.setSpan(probe, 0, text.length, android.text.Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+                if (viaInputConnection) view.onCreateInputConnection(EditorInfo())!!.commitText(insert, 1) else text.insert(p, insert)
+                relayout(view, 1080)
+                cases++
+                if (missed) missedAtTextChange++
+                staleness(view)?.let { if (stale.size < 12) stale.add("${if (platform) "platform" else "MdEditable"} ${doc.name}@$p '${insert.replace("\n", "\\n")}': $it") }
+            }
+        }
+        log("inserts at a paragraph start the caret moved onto: $cases cases, getSpans missed the line height span at the text change in $missedAtTextChange, stale ${stale.size} $stale")
+        // The bug this test exists for: if Android fixes it, the count drops to 0 and this assertion can go.
+        assertTrue("the platform still loses the span order", missedAtTextChange > 0)
         assertEquals(listOf<String>(), stale)
     }
 
