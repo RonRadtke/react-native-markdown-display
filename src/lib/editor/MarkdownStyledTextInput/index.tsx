@@ -1,5 +1,5 @@
 import React, {createContext, useContext, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {Platform, type StyleProp, StyleSheet, Text, TextInput, type TextStyle} from 'react-native';
+import {Platform, type StyleProp, StyleSheet, Text, TextInput, type TextInputProps, type TextStyle} from 'react-native';
 
 import {darkPalette, decorations, lightPalette} from './style';
 import {buildMarkdownEditorModel, keepLineKeys, type MarkdownEditorLine, type MarkdownStyleKey} from '../utils/markdownSpans';
@@ -99,6 +99,8 @@ interface SurfaceState {
     nativeText: string;
     pending: {focused: boolean; previous: string; sent: string} | null;
     restoreFocus: boolean;
+    /** The native input has had the focus, so it is mounted and has a caret to keep. */
+    wasFocused: boolean;
 }
 
 /**
@@ -115,7 +117,7 @@ interface SurfaceState {
  * does not allow children together with `value`), a rejected edit cannot be
  * reverted in place: the input is recreated with the previous text instead.
  */
-const MarkdownStyledTextInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = React.forwardRef<MarkdownInputInstance, MarkdownStyledTextInputProps>(function MarkdownStyledTextInput({colorScheme, formatStyles, markdownit, onChangeText, style, underline, value, ...textInputProps}, ref) {
+const MarkdownStyledTextInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = React.forwardRef<MarkdownInputInstance, MarkdownStyledTextInputProps>(function MarkdownStyledTextInput({colorScheme, formatStyles, markdownit, onChangeText, onFocus, style, underline, value, ...textInputProps}, ref) {
     const context = useContext(MarkdownStyledTextContext);
     const scheme = colorScheme ?? context.colorScheme ?? 'light';
     const overrides = formatStyles ?? context.formatStyles;
@@ -127,7 +129,7 @@ const MarkdownStyledTextInput: MarkdownRefComponent<MarkdownStyledTextInputProps
     const resolve = useMemo(() => createStyleResolver(scheme, overrides), [overrides, scheme]);
     const inputRef = useRef<MarkdownInputInstance | null>(null);
     const setInputRef = useForwardedInputRef(ref, inputRef);
-    const [surface, setSurface] = useState<SurfaceState>({generation: 0, nativeText: value, pending: null, restoreFocus: false});
+    const [surface, setSurface] = useState<SurfaceState>({generation: 0, nativeText: value, pending: null, restoreFocus: false, wasFocused: false});
 
     // A line keeps its key while it is edited, so React updates its text instead of mounting it anew.
     if (nextKeyed !== keyed) {
@@ -137,13 +139,14 @@ const MarkdownStyledTextInput: MarkdownRefComponent<MarkdownStyledTextInputProps
     if (surface.pending) {
         const rejected = value === surface.pending.previous && surface.pending.sent !== value;
 
-        setSurface({generation: surface.generation + (rejected ? 1 : 0), nativeText: rejected ? value : surface.pending.sent, pending: null, restoreFocus: rejected && surface.pending.focused});
+        setSurface({generation: surface.generation + (rejected ? 1 : 0), nativeText: rejected ? value : surface.pending.sent, pending: null, restoreFocus: rejected && surface.pending.focused, wasFocused: surface.wasFocused && !rejected});
     }
 
     // Android runs view commands before it mounts text, so a selection sent for a text the native input does not have
     // yet lands in the old one. React Native sends text and selection together only for `value`; a changed text
-    // therefore goes out as `value` first and is styled by the commit that follows in the same task.
-    const isReplacingText = Platform.OS === 'android' && surface.nativeText !== value;
+    // therefore goes out as `value` first and is styled by the commit that follows in the same task. Before the first
+    // focus there is no caret to keep, and the input may not be mounted yet: the text would then arrive after the styling.
+    const isReplacingText = Platform.OS === 'android' && surface.wasFocused && surface.nativeText !== value;
 
     useLayoutEffect(() => {
         if (isReplacingText) {
@@ -165,7 +168,12 @@ const MarkdownStyledTextInput: MarkdownRefComponent<MarkdownStyledTextInputProps
         onChangeText(nextValue);
     };
 
-    const inputProps = {...textInputProps, defaultValue: undefined, onChangeText: handleChangeText, ref: setInputRef, style: [(scheme === 'dark' ? darkPalette : lightPalette).base, style]};
+    const handleFocus: TextInputProps['onFocus'] = event => {
+        setSurface(current => (current.wasFocused ? current : {...current, nativeText: value, wasFocused: true}));
+        onFocus?.(event);
+    };
+
+    const inputProps = {...textInputProps, defaultValue: undefined, onChangeText: handleChangeText, onFocus: handleFocus, ref: setInputRef, style: [(scheme === 'dark' ? darkPalette : lightPalette).base, style]};
 
     if (isReplacingText) {
         return <TextInput {...inputProps} key={surface.generation} value={value} />;

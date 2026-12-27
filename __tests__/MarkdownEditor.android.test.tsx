@@ -7,7 +7,8 @@ import {MarkdownEditor, type MarkdownEditorMode} from '../src';
 /**
  * React Native's real Android `TextInput` JavaScript on a small model of the native view. The model follows
  * `ReactEditText` and `ReactTextInputManager` (0.84 and 0.89): view commands run before the mounted text, a command
- * sets its text and then its selection, and a mounted text moves the selection it finds.
+ * sets its text and then its selection, and a mounted text moves the selection it finds. A command for a view that is
+ * not mounted yet runs after the first mount, and a text set by a command has no styles.
  */
 interface Command {
     count: number;
@@ -57,12 +58,18 @@ const findInput = (node: Json): renderer.ReactTestRendererJSON | null => {
 
 const textOf = (node: Json): string => (node === null ? '' : typeof node === 'string' ? node : Array.isArray(node) ? node.map(textOf).join('') : textOf(node.children));
 
-const createDevice = (initial: string, mode: MarkdownEditorMode) => {
+const createDevice = (initial: string, mode: MarkdownEditorMode, draft?: string) => {
     let value = initial;
     let tree: renderer.ReactTestRenderer | undefined;
     const App = (): React.JSX.Element => {
         const [current, setCurrent] = React.useState(initial);
         value = current;
+
+        React.useEffect(() => {
+            if (draft !== undefined) {
+                setCurrent(draft);
+            }
+        }, []);
 
         return <MarkdownEditor mode={mode} onChangeText={setCurrent} value={current} />;
     };
@@ -78,7 +85,7 @@ const createDevice = (initial: string, mode: MarkdownEditorMode) => {
 
         return `${(input.props as {text?: string}).text ?? ''}${textOf(input.children)}`;
     };
-    const view = {count: 0, end: initial.length, mounted: initial, start: initial.length, text: initial};
+    const view = {count: 0, end: 0, mounted: '', start: 0, styled: true, text: ''};
     let events: {end: number; start: number}[] = [];
 
     const select = (start: number, end: number): void => {
@@ -104,6 +111,7 @@ const createDevice = (initial: string, mode: MarkdownEditorMode) => {
             if (command.count >= view.count) {
                 if (typeof command.text === 'string') {
                     replaceText(command.text);
+                    view.styled = false;
                 }
 
                 if (command.start >= 0) {
@@ -119,6 +127,7 @@ const createDevice = (initial: string, mode: MarkdownEditorMode) => {
             const fromEnd = view.start === view.end ? view.text.length - view.start : null;
 
             view.mounted = text;
+            view.styled = true;
             replaceText(text);
 
             if (fromEnd !== null) {
@@ -147,9 +156,18 @@ const createDevice = (initial: string, mode: MarkdownEditorMode) => {
         throw new Error('The selection never settled');
     };
 
+    mountText();
+    events = [];
     settle();
 
     return {
+        focus: (): void => {
+            renderer.act(() => {
+                host().props.onFocus({nativeEvent: {target: 1}});
+            });
+            settle();
+        },
+        isStyled: (): boolean => view.styled,
         press: async (label: string): Promise<void> => {
             await renderer.act(async () => {
                 tree!.root.findAll(node => node.props.accessibilityLabel === label && typeof node.props.onPress === 'function')[0]!.props.onPress();
@@ -193,6 +211,7 @@ describe.each(['plaintext', 'wysiwyg'] as const)('the native caret in %s mode', 
     test('a command keeps the selected word selected', async () => {
         const device = createDevice('hello world foo', mode);
 
+        device.focus();
         device.select(6, 11);
         await device.press('Bold');
         expect(device.show()).toBe('hello **[world]** foo');
@@ -204,6 +223,7 @@ describe.each(['plaintext', 'wysiwyg'] as const)('the native caret in %s mode', 
     test('Enter in the middle of a list puts the caret into the new item', () => {
         const device = createDevice('- a\n- b\n- c', mode);
 
+        device.focus();
         device.select(3);
         device.type('\nNEW');
 
@@ -214,6 +234,7 @@ describe.each(['plaintext', 'wysiwyg'] as const)('the native caret in %s mode', 
     test('a block command above other text keeps the caret', async () => {
         const device = createDevice('intro\n\nlast paragraph', mode);
 
+        device.focus();
         device.select(6);
         await device.press('Bullet list');
         device.type('milk');
@@ -224,6 +245,7 @@ describe.each(['plaintext', 'wysiwyg'] as const)('the native caret in %s mode', 
     test('typing leaves the caret behind the text', () => {
         const device = createDevice('plain **text** here', mode);
 
+        device.focus();
         device.select(5);
         device.type('s!');
 
@@ -235,11 +257,26 @@ describe('the rich input', () => {
     test('is styled again right after a command', async () => {
         const device = createDevice('hello world', 'wysiwyg');
 
+        device.focus();
         device.select(0, 5);
         await device.press('Bold');
 
+        expect(device.isStyled()).toBe(true);
         expect(device.styledPieces()).toBeGreaterThan(0);
         expect(device.mountedText()).toBe('**hello** world');
+    });
+
+    test('is styled when its text is set before the native view exists', () => {
+        const device = createDevice('', 'wysiwyg', 'A **draft**');
+
+        expect(device.mountedText()).toBe('A **draft**');
+        expect(device.isStyled()).toBe(true);
+
+        device.focus();
+        device.select(11);
+        device.type('!');
+        expect(device.show()).toBe('A **draft**![]');
+        expect(device.isStyled()).toBe(true);
     });
 
     test('shows the end of a very heavily formatted text as plain source', () => {
