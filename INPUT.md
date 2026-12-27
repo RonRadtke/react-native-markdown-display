@@ -467,8 +467,11 @@ When `enableShortcuts` is `true`:
 
 - pressing Enter after a blockquote line continues with `> `
 - pressing Enter after a bullet list item continues with the same bullet marker
-- pressing Enter after an ordered list item increments the number and places the caret after the new marker
+- pressing Enter after an ordered list item (`1.` or `1)`) increments the number and places the caret after the new marker
+- nested items and lists inside quotes continue at the same level, task items continue with an open box
+- pressing Enter in the middle of an item splits it into two items
 - pressing Enter on an empty blockquote/list marker exits that marker
+- Enter is left alone inside fenced code blocks and after a rule such as `* * *`
 
 These are plain markdown text transforms, not rich-text behaviors.
 
