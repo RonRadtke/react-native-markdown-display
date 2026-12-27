@@ -144,6 +144,45 @@ describe('inline parity with markdown-it', () => {
     });
 });
 
+describe('inline rules of markdown-it 14.4', () => {
+    const inlineOf = (source: string): string[] =>
+        buildMarkdownSpans(source)
+            .filter(span => span.type !== 'reference-definition')
+            .map(span => `${span.type}:${source.slice(span.start, span.end)}`);
+
+    // A pair of surrogates is one character: an emoji is a symbol, so it counts as punctuation next to a delimiter, and so does U+FFFD, which stands for a lone surrogate.
+    test.each<[string, string[]]>([
+        ['_done_🎉', ['italic:_done_']],
+        ['__done__🎉 x', ['bold:__done__']],
+        ['🎉_done_', ['italic:_done_']],
+        ['a**🎉**b', []],
+        ['*(a)*🎉', ['italic:*(a)*']],
+        ['~~(a)~~🎉', ['strikethrough:~~(a)~~']],
+        ['_a_𝒜', []],
+        ['_a_\ud83d', ['italic:_a_']],
+        ['\ude00_a_', ['italic:_a_']],
+    ])('emphasis next to characters outside the BMP: %s', (source, expected) => {
+        expect(inlineOf(source)).toEqual(expected);
+    });
+
+    test.each<[string, string, string[]]>([
+        ['paragraphs keep Unicode whitespace', '\ufeff*(a)*', []],
+        ['headings keep Unicode whitespace', '# \ufeff*(a)*', ['heading:# \ufeff*(a)*']],
+        ['a character reference needs its whole name', 'a &notit; &copyx; &copy; &semi;', ['entity:&copy;', 'entity:&semi;']],
+        ['a reference label ends at its first bracket', '[a][b`]`]\n\n[b`]: /u', ['link:[a][b`]']],
+        ['a shortcut reference may stand before brackets', '[a][[b]]\n\n[a]: /u', ['link:[a]']],
+        ['a shortcut reference is limited to 999 characters', `[a${' '.repeat(1000)}b]\n\n[a b]: /u`, []],
+        ['an unclosed bracket does not hide a later code span', '[`a` `b', ['inline-code:`a`']],
+        ['the alt text follows a bracket, not a line start', '![*(a** b*](u)', ['image:![*(a** b*](u)', 'italic:*(a** b*']],
+    ])('%s', (_name, source, expected) => {
+        expect(inlineOf(source)).toEqual(expected);
+    });
+
+    test('an image with a broken destination does not fall back to a reference', () => {
+        expect(inlineOf('![a](b c)\n\n[a]: /u')).toEqual(['link:[a]']);
+    });
+});
+
 describe('document invariants', () => {
     test('runs rebuild the source and spans stay in bounds for random documents', () => {
         const random = createRandom(11);

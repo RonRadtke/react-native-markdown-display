@@ -102,6 +102,8 @@ const {helpers, utils} = defaultParser;
 
 /** markdown-it's default `maxNesting`. */
 const MAX_NESTING = 100;
+/** CommonMark's limit for a reference label, in code points. */
+const MAX_REFERENCE_LABEL = 999;
 
 type InlineFormat = 'bold' | 'italic' | 'underline' | 'strikethrough';
 
@@ -150,39 +152,48 @@ type References = Record<string, object>;
 
 /**
  * Per inline source parse state, mirroring the parts of markdown-it's
- * `StateInline` that change the result: nesting level, the backtick scan
- * cache and the `skipToken` position cache. Link label scans and the main
- * tokenizer share them exactly as in markdown-it.
+ * `StateInline` that change the result: nesting level, the backtick runs, the
+ * link label ends and the `skipToken` position cache. Label scans, image alt
+ * texts and the main tokenizer share them exactly as in markdown-it.
  */
 interface InlineState {
-    backticks: number[];
-    backticksScanned: boolean;
+    /** Start of the last backtick run of each length, or null until the first backtick. */
+    backticks: Map<number, number> | null;
     cache: Map<number, number>;
-    /** Image alt texts are parsed as separate sources; their depth is bounded to keep the stack safe. */
-    imageDepth: number;
+    /** Closing bracket of each opening bracket, or -1, for labels that may contain links (images). */
+    imageLabelEnds: Map<number, number>;
     level: number;
-    /** Start of the inline source: characters before it count as whitespace for flanking. */
-    lower: number;
+    /** The same for labels that may not contain links. */
+    linkLabelEnds: Map<number, number>;
     md: MarkdownIt;
     references: References | undefined;
-    /** End of the inline source (markdown-it's `src.length`). */
-    srcEnd: number;
     underline: boolean;
 }
 
+/** markdown-it reads a surrogate without its partner as U+FFFD. */
+const wholeCodePoint = (code: number): number => (code >= 0xd800 && code <= 0xdfff ? 0xfffd : code);
+
+const codePointBefore = (src: string, pos: number): number => {
+    const pair = pos > 1 ? src.codePointAt(pos - 2)! : 0;
+
+    return pair > 0xffff ? pair : wholeCodePoint(src.charCodeAt(pos - 1));
+};
+
+const isPunctuation = (code: number): boolean => utils.isMdAsciiPunct(code) || utils.isPunctChar(utils.fromCodePoint(code));
+
 /** Port of markdown-it's `StateInline.scanDelims`. */
-const scanDelims = (src: string, start: number, lower: number, upper: number, canSplitWord: boolean): {canClose: boolean; canOpen: boolean; length: number} => {
+const scanDelims = (src: string, start: number, upper: number, canSplitWord: boolean): {canClose: boolean; canOpen: boolean; length: number} => {
     const marker = src.charCodeAt(start);
-    const lastChar = start > lower ? src.charCodeAt(start - 1) : 0x20;
+    const lastChar = start > 0 ? codePointBefore(src, start) : 0x20;
     let pos = start;
 
     while (pos < upper && src.charCodeAt(pos) === marker) {
         pos += 1;
     }
 
-    const nextChar = pos < upper ? src.charCodeAt(pos) : 0x20;
-    const isLastPunct = utils.isMdAsciiPunct(lastChar) || utils.isPunctChar(String.fromCharCode(lastChar));
-    const isNextPunct = utils.isMdAsciiPunct(nextChar) || utils.isPunctChar(String.fromCharCode(nextChar));
+    const nextChar = pos < upper ? wholeCodePoint(src.codePointAt(pos)!) : 0x20;
+    const isLastPunct = isPunctuation(lastChar);
+    const isNextPunct = isPunctuation(nextChar);
     const isLastWhiteSpace = utils.isWhiteSpace(lastChar);
     const isNextWhiteSpace = utils.isWhiteSpace(nextChar);
     const leftFlanking = !isNextWhiteSpace && (!isNextPunct || isLastWhiteSpace || isLastPunct);
@@ -307,7 +318,23 @@ const pairDelimiters = (tokens: TokenStream, delimiters: Delimiter[], spans: Mar
     }
 };
 
-const createInlineState = (from: number, to: number, md: MarkdownIt, references: References | undefined, underline: boolean, imageDepth: number): InlineState => ({backticks: [], backticksScanned: false, cache: new Map(), imageDepth, level: 0, lower: from, md, references, srcEnd: to, underline});
+/** Start of the last backtick run of each length. */
+const lastBacktickRuns = (src: string): Map<number, number> => {
+    const runs = new Map<number, number>();
+
+    for (let start = src.indexOf('`'); start !== -1; ) {
+        let end = start + 1;
+
+        while (src.charCodeAt(end) === CODE_MARKER) {
+            end += 1;
+        }
+
+        runs.set(end - start, start);
+        start = src.indexOf('`', end);
+    }
+
+    return runs;
+};
 
 /** Port of markdown-it's backticks rule: the end of the token and, for a code span, its content range. */
 const scanBackticks = (src: string, start: number, max: number, state: InlineState): {code: {contentEnd: number; contentStart: number} | null; end: number} => {
@@ -319,37 +346,31 @@ const scanBackticks = (src: string, start: number, max: number, state: InlineSta
 
     const openerLength = pos - start;
 
-    if (state.backticksScanned && (state.backticks[openerLength] ?? 0) <= start) {
+    state.backticks ??= lastBacktickRuns(src);
+
+    if ((state.backticks.get(openerLength) ?? -1) < pos) {
         return {code: null, end: pos};
     }
 
-    let matchEnd = pos;
+    for (let matchStart = src.indexOf('`', pos); matchStart !== -1 && matchStart < max; ) {
+        let matchEnd = matchStart + 1;
 
-    for (;;) {
-        const matchStart = src.indexOf('`', matchEnd);
-
-        if (matchStart === -1 || matchStart >= state.srcEnd) {
-            break;
-        }
-
-        matchEnd = matchStart + 1;
-
-        while (matchEnd < max && src.charCodeAt(matchEnd) === CODE_MARKER) {
+        while (src.charCodeAt(matchEnd) === CODE_MARKER) {
             matchEnd += 1;
         }
 
-        const closerLength = matchEnd - matchStart;
+        if (matchEnd > max) {
+            break;
+        }
 
-        if (closerLength === openerLength) {
+        if (matchEnd - matchStart === openerLength) {
             const padding = /^ (.+) $/.test(src.slice(pos, matchStart).replace(/\n/g, ' ')) ? 1 : 0;
 
             return {code: {contentEnd: matchStart - padding, contentStart: pos + padding}, end: matchEnd};
         }
 
-        state.backticks[closerLength] = matchStart;
+        matchStart = src.indexOf('`', matchEnd);
     }
-
-    state.backticksScanned = true;
 
     return {code: null, end: pos};
 };
@@ -380,8 +401,10 @@ const matchEntity = (src: string, start: number, max: number): {end: number; tex
     }
 
     const decoded = utils.unescapeAll(match[0]);
+    // unescapeAll also decodes a name that only starts with an entity (`&notit;` to `¬it;`); the entity rule does not.
+    const isPartial = decoded.length > 1 && decoded.endsWith(';');
 
-    return decoded === match[0] ? null : {end: start + match[0].length, text: decoded};
+    return isPartial ? null : {end: start + match[0].length, text: decoded};
 };
 
 /** markdown-it's text rule stops at these characters (rules_inline/text.mjs). */
@@ -392,6 +415,16 @@ const skipSpaces = (src: string, from: number, max: number): number => {
 
     while (pos < max && utils.isSpace(src.charCodeAt(pos))) {
         pos += 1;
+    }
+
+    return pos;
+};
+
+const skipSpacesBack = (src: string, from: number, max: number): number => {
+    let pos = max;
+
+    while (pos > from && utils.isSpace(src.charCodeAt(pos - 1))) {
+        pos -= 1;
     }
 
     return pos;
@@ -409,6 +442,10 @@ const escapeEnd = (src: string, start: number, max: number): number => {
 
     if (next === 0x0a) {
         return skipSpaces(src, pos + 1, max);
+    }
+
+    if (next === 0x20) {
+        return pos;
     }
 
     if (next >= 0xd800 && next <= 0xdbff && pos + 1 < max) {
@@ -483,6 +520,14 @@ const skipToken = (src: string, pos: number, max: number, state: InlineState): n
 
 /** Port of markdown-it's `parseLinkLabel`: the offset of the closing `]`, or -1. */
 const parseLinkLabel = (src: string, start: number, max: number, state: InlineState, disableNested: boolean): number => {
+    const ends = disableNested ? state.linkLabelEnds : state.imageLabelEnds;
+    const cached = ends.get(start);
+
+    if (cached !== undefined) {
+        return cached < max ? cached : -1;
+    }
+
+    let labelEnd = -1;
     let level = 1;
     let pos = start + 1;
 
@@ -493,7 +538,8 @@ const parseLinkLabel = (src: string, start: number, max: number, state: InlineSt
             level -= 1;
 
             if (level === 0) {
-                return pos;
+                labelEnd = pos;
+                break;
             }
         }
 
@@ -501,13 +547,56 @@ const parseLinkLabel = (src: string, start: number, max: number, state: InlineSt
 
         pos = skipToken(src, pos, max, state);
 
-        if (marker === 0x5b) {
-            if (previous === pos - 1) {
-                level += 1;
-            } else if (disableNested) {
-                return -1;
-            }
+        if (marker !== 0x5b) {
+            continue;
         }
+
+        if (pos !== previous + 1) {
+            if (disableNested) {
+                break;
+            }
+
+            continue;
+        }
+
+        const nestedEnd = ends.get(previous);
+
+        if (nestedEnd === -1) {
+            break;
+        }
+
+        // skipToken may have found the bracket that closes this literal `[`.
+        const end = nestedEnd ?? state.linkLabelEnds.get(previous) ?? -1;
+
+        if (end >= 0) {
+            pos = end;
+        }
+
+        level += 1;
+    }
+
+    // A label may still close beyond a range narrower than the source.
+    if (labelEnd >= 0 || max === src.length) {
+        ends.set(start, labelEnd);
+    }
+
+    return labelEnd;
+};
+
+/** The offset of the `]` that ends a full reference's label starting at `start`, or -1. */
+const referenceLabelEnd = (src: string, start: number, max: number): number => {
+    let escaped = false;
+    let pos = start;
+
+    for (let length = 0; pos < max && length <= MAX_REFERENCE_LABEL; length += 1) {
+        const code = src.codePointAt(pos)!;
+
+        if (!escaped && (code === 0x5b || code === 0x5d)) {
+            return code === 0x5d ? pos : -1;
+        }
+
+        escaped = !escaped && code === 0x5c;
+        pos += code > 0xffff ? 2 : 1;
     }
 
     return -1;
@@ -567,6 +656,10 @@ function matchLink(src: string, start: number, max: number, state: InlineState, 
         }
 
         if (pos >= max || src.charCodeAt(pos) !== 0x29) {
+            if (image) {
+                return null;
+            }
+
             parseReference = true;
         }
 
@@ -578,24 +671,17 @@ function matchLink(src: string, start: number, max: number, state: InlineState, 
             return null;
         }
 
-        let label = '';
+        const referenceEnd = pos < max && src.charCodeAt(pos) === 0x5b ? referenceLabelEnd(src, pos + 1, max) : -1;
+        let label = referenceEnd >= 0 ? src.slice(pos + 1, referenceEnd) : '';
 
-        if (pos < max && src.charCodeAt(pos) === 0x5b) {
-            const referenceStart = pos + 1;
-            const referenceEnd = parseLinkLabel(src, pos, max, state, false);
-
-            if (referenceEnd >= 0) {
-                label = src.slice(referenceStart, referenceEnd);
-                pos = referenceEnd + 1;
-            } else {
-                pos = labelEnd + 1;
-            }
-        } else {
-            pos = labelEnd + 1;
-        }
+        pos = referenceEnd >= 0 ? referenceEnd + 1 : labelEnd + 1;
 
         if (!label) {
             label = src.slice(labelStart, labelEnd);
+
+            if (label.length > MAX_REFERENCE_LABEL && (label.length > MAX_REFERENCE_LABEL * 2 || [...label].length > MAX_REFERENCE_LABEL)) {
+                return null;
+            }
         }
 
         if (state.references[utils.normalizeReference(label)] === undefined) {
@@ -702,7 +788,7 @@ const tokenizeScope = (src: string, from: number, to: number, state: InlineState
         }
 
         if (code === TILDE || (code === PLUS && state.underline)) {
-            const scanned = scanDelims(src, pos, state.lower, to, true);
+            const scanned = scanDelims(src, pos, to, true);
 
             if (scanned.length >= 2) {
                 let offset = 0;
@@ -729,7 +815,7 @@ const tokenizeScope = (src: string, from: number, to: number, state: InlineState
         }
 
         if (code === STAR || code === UNDERSCORE) {
-            const scanned = scanDelims(src, pos, state.lower, to, code === STAR);
+            const scanned = scanDelims(src, pos, to, code === STAR);
 
             for (let offset = 0; offset < scanned.length; offset += 1) {
                 tokens.push({end: pos + offset + 1, format: DELIMITER_FORMATS[code]!, start: pos + offset});
@@ -762,16 +848,14 @@ const tokenizeScope = (src: string, from: number, to: number, state: InlineState
             const image = matchLink(src, pos, to, state, true);
 
             if (image) {
-                // markdown-it parses the alt text as a separate inline source.
+                // The alt text is tokenized with the same state from nesting level 0; its tokens and delimiters are its own.
                 const altSpans: MarkdownSpan[] = [];
+                const altTokens: TokenStream = [];
+                const {level} = state;
 
-                if (state.imageDepth < MAX_NESTING) {
-                    const altTokens: TokenStream = [];
-                    const altState = createInlineState(image.labelStart, image.labelEnd, state.md, state.references, state.underline, state.imageDepth + 1);
-
-                    pairDelimiters(altTokens, tokenizeScope(src, image.labelStart, image.labelEnd, altState, altTokens, altSpans), altSpans);
-                }
-
+                state.level = 0;
+                pairDelimiters(altTokens, tokenizeScope(src, image.labelStart, image.labelEnd, state, altTokens, altSpans), altSpans);
+                state.level = level;
                 tokens.push(null);
                 spans.push({contentEnd: image.labelEnd, contentStart: image.labelStart, end: image.end, start: pos, type: 'image'}, ...altSpans);
                 pos = image.end;
@@ -815,7 +899,7 @@ const parseInlineSource = (src: string, context: BlockContext): MarkdownSpan[] =
 
     if (src.length > 0) {
         const tokens: TokenStream = [];
-        const state = createInlineState(0, src.length, context.md, context.references, context.underline, 0);
+        const state: InlineState = {backticks: null, cache: new Map(), imageLabelEnds: new Map(), level: 0, linkLabelEnds: new Map(), md: context.md, references: context.references, underline: context.underline};
 
         pairDelimiters(tokens, tokenizeScope(src, 0, src.length, state, tokens, spans), spans);
     }
@@ -1063,8 +1147,8 @@ const parseParagraphLines = (lines: readonly BlockLine[], context: BlockContext,
     let range: Interval | null = null;
 
     lines.forEach((line, index) => {
-        const contentStart = trimStart(line.text, line.prefix.end, line.text.length);
-        const contentEnd = index === lines.length - 1 ? trimEnd(line.text, contentStart, line.text.length) : line.text.length;
+        const contentStart = skipSpaces(line.text, line.prefix.end, line.text.length);
+        const contentEnd = index === lines.length - 1 ? skipSpacesBack(line.text, contentStart, line.text.length) : line.text.length;
 
         if (index > 0) {
             const previous = lines[index - 1]!;
@@ -1084,19 +1168,14 @@ const parseParagraphLines = (lines: readonly BlockLine[], context: BlockContext,
 
 /** Port of markdown-it's heading rule: the hashes and the content range of an ATX heading line. */
 const atxContent = (text: string, from: number): Interval & {hashesStart: number} => {
-    const hashesStart = trimStart(text, from, text.length);
+    const hashesStart = skipSpaces(text, from, text.length);
     let pos = hashesStart;
 
     while (pos < text.length && text.charCodeAt(pos) === 0x23) {
         pos += 1;
     }
 
-    let max = text.length;
-
-    while (max > pos && utils.isSpace(text.charCodeAt(max - 1))) {
-        max -= 1;
-    }
-
+    let max = skipSpacesBack(text, pos, text.length);
     let closing = max;
 
     while (closing > pos && text.charCodeAt(closing - 1) === 0x23) {
@@ -1107,9 +1186,9 @@ const atxContent = (text: string, from: number): Interval & {hashesStart: number
         max = closing;
     }
 
-    const start = trimStart(text, pos, max);
+    const start = skipSpaces(text, pos, max);
 
-    return {end: trimEnd(text, start, max), hashesStart, start};
+    return {end: skipSpacesBack(text, start, max), hashesStart, start};
 };
 
 /** Cells of a table row as markdown-it extracts them: an escaped pipe loses its backslash, cells are trimmed. */
