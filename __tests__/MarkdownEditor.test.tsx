@@ -337,6 +337,37 @@ describe('MarkdownEditor', () => {
             expect(grids.map(grid => grid.findAllByType(TextInput).map(cell => cell.props.value))).toEqual([['b'], []]);
         });
 
+        test('switching to rich mode keeps the focus on the text with the caret', () => {
+            const value = 'Intro\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nOutro';
+            const focused: TextInput[] = [];
+            const ref = (input: TextInput | null): void => {
+                if (input) {
+                    jest.spyOn(input, 'focus').mockImplementation(() => focused.push(input));
+                }
+            };
+            const create = (mode: 'plaintext' | 'wysiwyg'): React.JSX.Element => <MarkdownEditor mode={mode} onChangeText={() => undefined} ref={ref} tableEditing="grid" value={value} />;
+            let tree: renderer.ReactTestRenderer | undefined;
+
+            renderer.act(() => {
+                tree = renderer.create(create('plaintext'));
+            });
+            renderer.act(() => {
+                const input = tree!.root.findByType(TextInput);
+
+                input.props.onFocus({nativeEvent: {}});
+                input.props.onSelectionChange({nativeEvent: {selection: {end: value.length - 2, start: value.length - 2}}});
+            });
+            renderer.act(() => {
+                tree!.update(create('wysiwyg'));
+            });
+
+            const outro = tree!.root.findAllByType(MarkdownStyledTextInput)[1]!;
+
+            expect(outro.props.value).toBe('Outro');
+            expect(outro.props.selection).toEqual({end: 3, start: 3});
+            expect(focused).toEqual([outro.findByType(TextInput).instance]);
+        });
+
         test('a command selects its placeholder inside the live cell', async () => {
             const {tree, value} = renderWithLiveCell(TABLE_VALUE, 0, 'row 2, column 1', {end: 1, start: 1});
 

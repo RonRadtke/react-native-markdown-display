@@ -1,5 +1,5 @@
 import React, {createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {type NativeSyntheticEvent, Platform, Pressable, ScrollView, type StyleProp, Text, TextInput, type TextInputKeyPressEventData, type TextInputProps, type TextInputSelectionChangeEventData, type TextStyle, View, type ViewStyle} from 'react-native';
+import {Platform, Pressable, ScrollView, type StyleProp, Text, TextInput, type TextInputProps, type TextStyle, View, type ViewStyle} from 'react-native';
 
 import {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
 import {darkPalette, lightPalette} from '../MarkdownStyledTextInput/style';
@@ -8,7 +8,7 @@ import {buildMarkdownEditorModel, type MarkdownEditorLine, type MarkdownSpanOpti
 import {addTableColumn, addTableRow, fillTableCells, findTables, LINE_BREAK_RE, type MarkdownTable, type MarkdownTableAlignment, type MarkdownTableCell, type MarkdownTableEdit, removeTableColumn, removeTableRow, setTableAlignment, setTableCell, splitTableTsv, toTableCellMarkdown} from '../utils/tableModel';
 
 import type MarkdownIt from 'markdown-it';
-import type {MarkdownSelection, MarkdownStyledTextStyles, MarkdownTableEditorProps} from '../types';
+import type {MarkdownInputInstance, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextStyles, MarkdownTableEditorProps} from '../types';
 
 interface ActiveCell {
     column: number;
@@ -41,7 +41,7 @@ export interface MarkdownTableIslandContextValue {
     onKeyPress: TextInputProps['onKeyPress'];
     parts: readonly MarkdownTablePart[];
     /** Called when a live cell input mounts and when it unmounts. */
-    trackInput: (input: TextInput, mounted: boolean) => void;
+    trackInput: (input: MarkdownInputInstance, mounted: boolean) => void;
     underline: boolean | undefined;
 }
 
@@ -132,11 +132,11 @@ interface GridHandlers {
     blur: (cell: ActiveCell, event: Parameters<NonNullable<TextInputProps['onBlur']>>[0]) => void;
     changeText: (cell: ActiveCell, text: string) => void;
     focus: (event: Parameters<NonNullable<TextInputProps['onFocus']>>[0]) => void;
-    keyPress: (cell: ActiveCell, event: NativeSyntheticEvent<TextInputKeyPressEventData>) => void;
+    keyPress: (cell: ActiveCell, event: Parameters<NonNullable<TextInputProps['onKeyPress']>>[0]) => void;
     moveDown: (row: number, column: number) => void;
     run: (action: GridAction, row: number, column: number) => void;
     select: (row: number, column: number) => void;
-    selectionChange: (cell: ActiveCell, event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => void;
+    selectionChange: (cell: ActiveCell, event: MarkdownSelectionChangeEvent) => void;
 }
 
 interface GridViewProps {
@@ -145,7 +145,7 @@ interface GridViewProps {
     dark: boolean;
     editable: boolean;
     handlers: GridHandlers;
-    inputRef: (input: TextInput | null) => void;
+    inputRef: (input: MarkdownInputInstance | null) => void;
     lines: ReadonlyMap<number, MarkdownEditorLine>;
     /** The controlled selection of the live input. */
     liveSelection: MarkdownSelection | undefined;
@@ -284,10 +284,10 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
     const lines = useMemo<ReadonlyMap<number, MarkdownEditorLine>>(() => shared?.lines ?? new Map(buildMarkdownEditorModel(value, options).lines.map(line => [line.start, line])), [options, shared, value]);
     const trackInput = island?.trackInput;
     const onKeyPress = island?.onKeyPress;
-    const liveInput = useRef<TextInput | null>(null);
+    const liveInput = useRef<MarkdownInputInstance | null>(null);
     // React 18 ignores a returned cleanup: the null call releases the input in every version.
     const inputRef = useCallback(
-        (input: TextInput | null): void => {
+        (input: MarkdownInputInstance | null): void => {
             if (liveInput.current) {
                 trackInput?.(liveInput.current, false);
             }

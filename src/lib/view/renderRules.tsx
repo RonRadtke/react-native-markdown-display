@@ -1,6 +1,6 @@
 import type {ReactNode} from 'react';
 import React from 'react';
-import {Platform, Pressable, StyleSheet, View} from 'react-native';
+import {type ImageProps, Platform, Pressable, StyleSheet, View} from 'react-native';
 import FitImage, {type IFitImageProps} from 'react-native-fit-image';
 
 import textStyleProps from './data/textStyleProps';
@@ -238,12 +238,7 @@ const renderRules = (Text: TextComponent): RenderRules => ({
             return null;
         }
 
-        const imageProps: IFitImageProps = {indicator: true, style: styles._VIEW_SAFE_image, source: {uri: show ? src : `${fallbackHandler}${src}`}};
-
-        if (alt) {
-            imageProps.accessible = true;
-            imageProps.accessibilityLabel = alt;
-        }
+        const imageProps: IFitImageProps & ImageProps = {indicator: true, style: styles._VIEW_SAFE_image, source: {uri: show ? src : `${fallbackHandler}${src}`}, ...(alt ? {accessibilityLabel: alt, accessible: true} : {})};
 
         return <FitImage key={node.key} {...imageProps} />;
     },

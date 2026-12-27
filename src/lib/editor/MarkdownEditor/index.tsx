@@ -16,7 +16,7 @@ import {useCaret} from '../utils/useCaret';
 import {useCommittedValue} from '../utils/useCommittedValue';
 import {useForwardedInputRef} from '../utils/useForwardedInputRef';
 
-import type {MarkdownCommand, MarkdownCommandResult, MarkdownEditorMode, MarkdownEditorProps, MarkdownInlineFormat, MarkdownInputInstance, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextOptions, MarkdownToolbarAction} from '../types';
+import type {MarkdownCommand, MarkdownCommandResult, MarkdownEditorMode, MarkdownEditorProps, MarkdownInlineFormat, MarkdownInputInstance, MarkdownRefComponent, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextOptions, MarkdownToolbarAction} from '../types';
 
 const MODE_LABELS: Record<MarkdownEditorMode, string> = {plaintext: 'Plain text', wysiwyg: 'Rich text'};
 
@@ -31,7 +31,7 @@ const MODE_ORDER: readonly MarkdownEditorMode[] = ['plaintext', 'wysiwyg'];
  * same text, so the selection, shortcuts and commands are shared. With
  * `tableEditing="grid"` rich mode edits tables as grids (`MarkdownIslandInput`).
  */
-const MarkdownEditor = React.forwardRef<MarkdownInputInstance, MarkdownEditorProps>(function MarkdownEditor({colorScheme, containerStyle, editorStyle, enableShortcuts = true, formatStyles, markdownit, mode: controlledMode, onBlur, onChangeText, onFocus, onModeChange, onSelectionChange, resolveCommandPayload, richInputComponent, showModeToggle = true, tableEditing = 'source', textStyle, toolbarItems = DEFAULT_EXPANDED_TOOLBAR_ITEMS, underline, value, ...textInputProps}, ref) {
+const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardRef<MarkdownInputInstance, MarkdownEditorProps>(function MarkdownEditor({colorScheme, containerStyle, editorStyle, enableShortcuts = true, formatStyles, markdownit, mode: controlledMode, onBlur, onChangeText, onFocus, onModeChange, onSelectionChange, resolveCommandPayload, richInputComponent, showModeToggle = true, tableEditing = 'source', textStyle, toolbarItems = DEFAULT_EXPANDED_TOOLBAR_ITEMS, underline, value, ...textInputProps}, ref) {
     const richInput = richInputComponent ?? (tableEditing === 'grid' ? MarkdownIslandInput : MarkdownStyledTextInput);
     const [internalMode, setInternalMode] = useState<MarkdownEditorMode>('plaintext');
     const mode = controlledMode ?? internalMode;

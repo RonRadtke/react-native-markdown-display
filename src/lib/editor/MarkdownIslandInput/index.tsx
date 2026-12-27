@@ -1,5 +1,5 @@
-import React, {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
-import {type NativeSyntheticEvent, ScrollView, type StyleProp, StyleSheet, TextInput, type TextInputSelectionChangeEventData, type TextStyle, View} from 'react-native';
+import React, {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {ScrollView, type StyleProp, StyleSheet, type TextStyle, View} from 'react-native';
 
 import MarkdownStyledTextInput, {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
 import MarkdownTableEditor, {type MarkdownTableCellInputProps, MarkdownTableIslandContext, type MarkdownTableIslandContextValue, type MarkdownTablePart, textChange} from '../MarkdownTableEditor';
@@ -7,7 +7,7 @@ import styles from './style';
 import {buildMarkdownEditorModel, type MarkdownSpanOptions} from '../utils/markdownSpans';
 import {findTables, type MarkdownTable} from '../utils/tableModel';
 
-import type {MarkdownSelection, MarkdownStyledTextInputProps, MarkdownTableExitDirection} from '../types';
+import type {MarkdownInputInstance, MarkdownRefComponent, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextInputProps, MarkdownTableExitDirection} from '../types';
 
 interface ProseSegment {
     end: number;
@@ -82,7 +82,7 @@ const BREAK_RE = /^(?:\r\n|\r|\n)/;
 
 const countBreaks = (text: string): number => (text.match(/\r\n|\r|\n/g) ?? []).length;
 
-const assignRef = (ref: React.ForwardedRef<TextInput>, instance: TextInput | null): void => {
+const assignRef = (ref: React.ForwardedRef<MarkdownInputInstance>, instance: MarkdownInputInstance | null): void => {
     if (typeof ref === 'function') {
         ref(instance);
     } else if (ref) {
@@ -228,9 +228,9 @@ const splitValue = (value: string, islands: readonly IslandSegment[], focused: F
  * `MarkdownStyledTextInput`, once a focused input between grids is left.
  *
  * `maxLength` limits the whole value. The forwarded ref points to the focused
- * input (a prose input or a cell), and to the first prose input otherwise.
+ * input (a prose input or a cell), otherwise to the prose input with the caret.
  */
-const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputProps>(function MarkdownIslandInput(props, ref) {
+const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = React.forwardRef<MarkdownInputInstance, MarkdownStyledTextInputProps>(function MarkdownIslandInput(props, ref) {
     const {autoFocus, colorScheme, editable, formatStyles, markdownit, maxLength, onBlur, onChangeText, onContentSizeChange, onFocus, onSelectionChange, placeholder, selection, style, underline, value, ...inputProps} = props;
     const {autoCapitalize, autoCorrect, inputAccessoryViewID, keyboardAppearance, keyboardType, maxFontSizeMultiplier, onKeyPress, readOnly, returnKeyType, selectionColor, spellCheck} = inputProps;
     const context = useContext(MarkdownStyledTextContext);
@@ -253,12 +253,13 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
     // The island whose cell the user works in stays an island although the selection lies inside it (table ids).
     const [activeTable, setActiveTable] = useState<number | null>(null);
     const [pendingCaret, setPendingCaret] = useState<number | null>(null);
-    const inputs = useRef(new Map<string, TextInput>());
+    const inputs = useRef(new Map<string, MarkdownInputInstance>());
     const focusedKey = useRef<string | null>(null);
-    const pointed = useRef<TextInput | null>(null);
+    const caretKey = useRef(FIRST_KEY);
+    const pointed = useRef<MarkdownInputInstance | null>(null);
     const resplit = useRef<ReturnType<typeof setTimeout> | null>(null);
     /** The last selection event of an input, sent again when a grid edit moves the caret. */
-    const caretEvent = useRef<NativeSyntheticEvent<TextInputSelectionChangeEventData> | null>(null);
+    const caretEvent = useRef<MarkdownSelectionChangeEvent | null>(null);
     const identity = useMemo(() => (tableIds.value !== value || tableIds.head !== head || tableIds.tail !== tail ? carryIds(tableIds, value, head, tail) : tableIds), [head, tableIds, tail, value]);
 
     if (identity !== tableIds) {
@@ -274,9 +275,9 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
 
     useEffect(() => cancelResplit, [cancelResplit]);
 
-    /** Points the forwarded ref to the focused input while it is mounted, else to the first prose input. */
+    /** Points the forwarded ref to the focused input while it is mounted, else to the prose input with the caret or the first one. */
     const repoint = useCallback((): void => {
-        const target = (focusedKey.current === null ? undefined : inputs.current.get(focusedKey.current)) ?? inputs.current.get(FIRST_KEY) ?? null;
+        const target = inputs.current.get(focusedKey.current ?? '') ?? inputs.current.get(caretKey.current) ?? inputs.current.get(FIRST_KEY) ?? null;
 
         if (pointed.current !== target) {
             pointed.current = target;
@@ -285,7 +286,7 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
     }, [ref]);
 
     const registerInput = useCallback(
-        (key: string, instance: TextInput | null): void => {
+        (key: string, instance: MarkdownInputInstance | null): void => {
             if (instance) {
                 inputs.current.set(key, instance);
             } else {
@@ -299,7 +300,7 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
 
     // A grid's live cell input mounts when a cell is tapped or reached with Tab or Enter, and takes the focus.
     const trackInput = useCallback(
-        (input: TextInput, mounted: boolean): void => {
+        (input: MarkdownInputInstance, mounted: boolean): void => {
             if (mounted) {
                 inputs.current.set(CELL_KEY, input);
                 focusedKey.current = CELL_KEY;
@@ -327,7 +328,7 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
     const firstAutoFocus = autoFocusPlace === null ? false : autoFocus;
     const proseKeys = segments.flatMap(segment => (segment.kind === 'prose' ? [segment.key] : [])).join(' ');
     // One ref callback per prose input: a new callback would detach and attach the input on every render.
-    const proseRefs = useMemo(() => new Map(proseKeys.split(' ').map((key): [string, (instance: TextInput | null) => void] => [key, instance => registerInput(key, instance)])), [proseKeys, registerInput]);
+    const proseRefs = useMemo(() => new Map(proseKeys.split(' ').map((key): [string, (instance: MarkdownInputInstance | null) => void] => [key, instance => registerInput(key, instance)])), [proseKeys, registerInput]);
     const gridEditable = editable !== false && readOnly !== true;
     const {color, fontFamily, fontSize, fontStyle, fontVariant, fontWeight, letterSpacing, lineHeight, textAlign, textAlignVertical, textTransform, writingDirection} = StyleSheet.flatten(style) ?? {};
     // The text part of the input style (the container keeps the box: border, padding, size). It is kept while its values do not change, so unchanged grids are not drawn again.
@@ -336,15 +337,20 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
     // The grids share the parsed parts instead of each parsing its text again.
     const shared = useMemo<MarkdownTableIslandContextValue>(() => ({cellInputProps, markdownit: parser, onKeyPress, parts: [head, tail], trackInput, underline: recognizeUnderline}), [cellInputProps, head, onKeyPress, parser, recognizeUnderline, tail, trackInput]);
 
+    const findProse = (offset: number): string => segments.find(segment => segment.kind === 'prose' && offset >= segment.innerStart && offset <= segment.innerStart + segment.inner.length)?.key ?? FIRST_KEY;
+    const proseWithCaret = findProse(selection.start);
+
+    // `MarkdownEditor` focuses the ref when it switches to this input, which must not move the caret.
+    useLayoutEffect(() => {
+        caretKey.current = proseWithCaret;
+        repoint();
+    }, [proseWithCaret, repoint]);
+
     // "Edit as markdown" and Tab out of a grid move the focus into a prose input once it is mounted.
     useEffect(() => {
-        if (pendingCaret === null) {
-            return;
+        if (pendingCaret !== null) {
+            inputs.current.get(findProse(pendingCaret))?.focus();
         }
-
-        const target = segments.find((segment): segment is ProseSegment => segment.kind === 'prose' && pendingCaret >= segment.innerStart && pendingCaret <= segment.innerStart + segment.inner.length);
-
-        inputs.current.get(target?.key ?? FIRST_KEY)?.focus();
     });
 
     /** Whether these islands are tables of the whole value: an open code fence in the focused input takes the ones after it once that input is left. */
@@ -379,7 +385,7 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
     };
 
     /** A prose input reports its caret: the grid that had the caret stops holding it. */
-    const reportSelection = (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>, start: number, end: number): void => {
+    const reportSelection = (event: MarkdownSelectionChangeEvent, start: number, end: number): void => {
         setActiveTable(null);
         setPendingCaret(null);
         caretEvent.current = event;

@@ -2,10 +2,10 @@ import React, {createContext, useContext, useLayoutEffect, useMemo, useRef, useS
 import {Platform, type StyleProp, StyleSheet, Text, TextInput, type TextStyle} from 'react-native';
 
 import {darkPalette, decorations, lightPalette} from './style';
-import {buildMarkdownEditorModel, type MarkdownEditorLine, type MarkdownStyleKey} from '../utils/markdownSpans';
+import {buildMarkdownEditorModel, keepLineKeys, type MarkdownEditorLine, type MarkdownStyleKey} from '../utils/markdownSpans';
 import {useForwardedInputRef} from '../utils/useForwardedInputRef';
 
-import type {MarkdownEditorColorScheme, MarkdownInputInstance, MarkdownStyledTextInputProps, MarkdownStyledTextOptions, MarkdownStyledTextStyles} from '../types';
+import type {MarkdownEditorColorScheme, MarkdownInputInstance, MarkdownRefComponent, MarkdownStyledTextInputProps, MarkdownStyledTextOptions, MarkdownStyledTextStyles} from '../types';
 
 /**
  * Default styling options for `MarkdownStyledTextInput`, so a parent such as
@@ -115,17 +115,24 @@ interface SurfaceState {
  * does not allow children together with `value`), a rejected edit cannot be
  * reverted in place: the input is recreated with the previous text instead.
  */
-const MarkdownStyledTextInput = React.forwardRef<MarkdownInputInstance, MarkdownStyledTextInputProps>(function MarkdownStyledTextInput({colorScheme, formatStyles, markdownit, onChangeText, style, underline, value, ...textInputProps}, ref) {
+const MarkdownStyledTextInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = React.forwardRef<MarkdownInputInstance, MarkdownStyledTextInputProps>(function MarkdownStyledTextInput({colorScheme, formatStyles, markdownit, onChangeText, style, underline, value, ...textInputProps}, ref) {
     const context = useContext(MarkdownStyledTextContext);
     const scheme = colorScheme ?? context.colorScheme ?? 'light';
     const overrides = formatStyles ?? context.formatStyles;
     const recognizeUnderline = underline ?? context.underline ?? false;
     const parser = markdownit ?? context.markdownit;
     const model = useMemo(() => buildMarkdownEditorModel(value, {markdownit: parser, underline: recognizeUnderline}), [parser, recognizeUnderline, value]);
+    const [keyed, setKeyed] = useState(() => keepLineKeys(null, model));
+    const nextKeyed = keepLineKeys(keyed, model);
     const resolve = useMemo(() => createStyleResolver(scheme, overrides), [overrides, scheme]);
     const inputRef = useRef<MarkdownInputInstance | null>(null);
     const setInputRef = useForwardedInputRef(ref, inputRef);
     const [surface, setSurface] = useState<SurfaceState>({generation: 0, nativeText: value, pending: null, restoreFocus: false});
+
+    // A line keeps its key while it is edited, so React updates its text instead of mounting it anew.
+    if (nextKeyed !== keyed) {
+        setKeyed(nextKeyed);
+    }
 
     if (surface.pending) {
         const rejected = value === surface.pending.previous && surface.pending.sent !== value;
@@ -164,12 +171,12 @@ const MarkdownStyledTextInput = React.forwardRef<MarkdownInputInstance, Markdown
         return <TextInput {...inputProps} key={surface.generation} value={value} />;
     }
 
-    const styledLineCount = countStyledLines(model.lines);
-    const plainStart = model.lines[styledLineCount]?.start ?? value.length;
+    const styledLineCount = countStyledLines(nextKeyed.lines);
+    const plainStart = nextKeyed.lines[styledLineCount]?.start ?? value.length;
 
     return (
         <TextInput {...inputProps} key={surface.generation}>
-            {value.length > 0 ? model.lines.slice(0, styledLineCount).map(line => <StyledLine key={line.key} line={line} resolve={resolve} />) : null}
+            {value.length > 0 ? nextKeyed.lines.slice(0, styledLineCount).map(line => <StyledLine key={line.key} line={line} resolve={resolve} />) : null}
             {plainStart < value.length ? <Text key="plain">{value.slice(plainStart)}</Text> : null}
         </TextInput>
     );

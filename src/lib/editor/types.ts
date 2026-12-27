@@ -1,5 +1,5 @@
 import type MarkdownIt from 'markdown-it';
-import type {ComponentPropsWithRef, ForwardRefExoticComponent, ReactNode, Ref, RefAttributes} from 'react';
+import type {ComponentPropsWithRef, ForwardRefExoticComponent, PropsWithoutRef, ReactNode, Ref, RefAttributes} from 'react';
 import type {StyleProp, TextInput, TextInputProps, TextStyle, ViewStyle} from 'react-native';
 import type AstRenderer from '../view/AstRenderer';
 import type {MarkdownStyleKey} from './utils/markdownSpans';
@@ -29,6 +29,12 @@ export interface MarkdownManagedTextInputProps extends Omit<TextInputProps, 'onC
 }
 
 export type MarkdownInputComponent = ForwardRefExoticComponent<MarkdownManagedTextInputProps & RefAttributes<MarkdownInputInstance>>;
+
+/**
+ * Type of the exported inputs and editors. Written out on each of them, because the inferred type names React Native's
+ * `TextInput`, which is the instance type only up to React Native 0.86.
+ */
+export type MarkdownRefComponent<Props> = ForwardRefExoticComponent<PropsWithoutRef<Props> & RefAttributes<MarkdownInputInstance>>;
 
 export type MarkdownInlineFormat = 'bold' | 'italic' | 'underline' | 'strikethrough' | 'inline-code';
 
