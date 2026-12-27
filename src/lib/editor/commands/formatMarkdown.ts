@@ -1,6 +1,6 @@
 import type {MarkdownBlockFormat, MarkdownCommandResult, MarkdownInlineFormat, MarkdownLinkPayload, MarkdownSelection, MarkdownTablePayload, MarkdownToolbarAction, MarkdownToolbarInsertAction, MarkdownToolbarWrapAction} from '../types';
-import {findFenceAt, findJoinedLinesAt, type MarkdownFence} from '../utils/blocks';
-import {getLineEnd, getLineStart, isBlank} from '../utils/lines';
+import {findFenceAt, findItemEnd, findJoinedLinesAt, findTextAboveTable, getBlockRange, getBlocksBelow, getLineIndex, getMarkerColumn, type MarkdownFence, parseBlocks} from '../utils/blocks';
+import {getColumnIndex, getColumns, getContentColumn, getLineEnd, getLineStart, isBlank, isInItem, parseLinePrefix} from '../utils/lines';
 import {normalizeSelection} from '../utils/selection';
 import {applyLineMarker, editLines, type LineMarker} from './lineMarkers';
 
@@ -81,21 +81,48 @@ export const applyInlineFormat = (value: string, selection: MarkdownSelection | 
     return createResult(value.slice(0, start) + marker + content + marker + value.slice(end), {start: start + marker.length, end: start + marker.length + content.length});
 };
 
-/** Quotes the selected lines, or takes the quote off when all of them have it; a table or code block only as a whole. */
+/**
+ * Quotes the selected lines, or takes the quote off when all of them have it. The marker stands behind the indentation
+ * of the lines, which keeps them in their list item. A table or code block is only quoted as a whole, and a table keeps
+ * the quote of the text directly above it, which would swallow it otherwise.
+ */
 const applyQuote = (value: string, selection: MarkdownSelection): MarkdownCommandResult => {
-    const start = findJoinedLinesAt(value, selection.start)?.start ?? getLineStart(value, selection.start);
-    const end = findJoinedLinesAt(value, selection.end)?.end ?? getLineEnd(value, selection.end);
-    const markers = value
-        .slice(start, end)
-        .split('\n')
-        .map(line => /^ {0,3}>[ \t]?/.exec(line)?.[0].length ?? 0);
-    const remove = markers.every(length => length > 0);
+    const blocks = parseBlocks(value);
+    const start = findJoinedLinesAt(value, selection.start, blocks)?.start ?? getLineStart(value, selection.start);
+    const below = getBlocksBelow(blocks).get(getLineIndex(value, selection.end));
+    const end = (below?.token.type === 'table_open' ? getBlockRange(value, below) : findJoinedLinesAt(value, selection.end, blocks))?.end ?? getLineEnd(value, selection.end);
+    const column = getMarkerColumn(value, {start, end}, blocks);
+    const lines = value.slice(start, end).split('\n');
+    const isQuoted = (line: string): boolean => /^[ \t]*>/.test(line) && getColumns(line.slice(0, line.indexOf('>'))) < column + 4;
+
+    if (lines.every(isQuoted)) {
+        const textStart = findTextAboveTable(value, start, blocks) ?? start;
+        const textLines = value.slice(textStart, start).split('\n').slice(0, -1);
+        const from = textLines.every(isQuoted) ? textStart : start;
+
+        return editLines(
+            value,
+            selection,
+            from,
+            (from === start ? lines : [...textLines, ...lines]).map(line => {
+                // A marker alone on its line takes its indentation along, as it was a blank line before.
+                const index = /^[ \t]*>\r?$/.test(line) ? 0 : line.indexOf('>');
+
+                return {column: index, inserted: '', removed: (/^[ \t]*>[ \t]?/.exec(line)?.[0].length ?? 0) - index};
+            }),
+        );
+    }
 
     return editLines(
         value,
         selection,
         start,
-        markers.map(length => (remove ? {column: 0, inserted: '', removed: length} : {column: 0, inserted: '> ', removed: 0})),
+        lines.map(line => {
+            const index = getColumnIndex(line, column);
+            const missing = column - getColumns(line.slice(0, index));
+
+            return {column: index, inserted: missing > 0 ? `${' '.repeat(missing)}>` : '> ', removed: 0};
+        }),
     );
 };
 
@@ -109,12 +136,17 @@ const countLineBreaks = (value: string, from: number, step: -1 | 1): number => {
     return count;
 };
 
-/** Inserts lines of their own at the caret's line, or table: in place of a blank line, above a line the caret starts, otherwise below it. */
+/**
+ * Inserts lines of their own at the caret's line, or table: in place of a blank line, above a line the caret starts,
+ * otherwise below it. They end a list, so they go behind an item that would lose lines to them.
+ */
 const insertLines = (value: string, offset: number, text: string, distance: number, selected: MarkdownSelection): MarkdownCommandResult => {
-    const {end: lineEnd, start: lineStart} = findJoinedLinesAt(value, offset) ?? {end: getLineEnd(value, offset), start: getLineStart(value, offset)};
+    const blocks = parseBlocks(value);
+    const {end: lineEnd, start: lineStart} = findJoinedLinesAt(value, offset, blocks) ?? {end: getLineEnd(value, offset), start: getLineStart(value, offset)};
     const blank = isBlank(value.slice(lineStart, lineEnd));
-    const from = blank || offset === lineStart ? lineStart : lineEnd;
-    const to = blank ? lineEnd : from;
+    const itemEnd = findItemEnd(value, !blank && offset === lineStart ? lineStart : lineEnd, blocks);
+    const from = itemEnd ?? (blank || offset === lineStart ? lineStart : lineEnd);
+    const to = blank && itemEnd === null ? lineEnd : from;
     const before = from === 0 ? '' : '\n'.repeat(Math.max(distance - countLineBreaks(value, from - 1, -1), 0));
     const after = to === value.length ? '' : '\n'.repeat(Math.max(distance - countLineBreaks(value, to, 1), 0));
     const start = from + before.length;
@@ -133,6 +165,11 @@ const removeFence = (value: string, selection: MarkdownSelection, {content, end,
     return createResult(value.slice(0, start) + code + value.slice(end), {start: moveIntoCode(selection.start), end: moveIntoCode(selection.end)});
 };
 
+/**
+ * Puts a fence around the selected text, or takes it away. Quote and list markers in front of the text stay in front of
+ * the fence, and the lines it adds are indented like the text. Lines that do not go on inside such a marker become code
+ * as whole lines.
+ */
 const applyCodeBlock = (value: string, selection: MarkdownSelection): MarkdownCommandResult => {
     const fence = findFenceAt(value, selection.start);
 
@@ -145,17 +182,42 @@ const applyCodeBlock = (value: string, selection: MarkdownSelection): MarkdownCo
     }
 
     // A part of a table cannot become code, the table can.
-    const start = findJoinedLinesAt(value, selection.start)?.start ?? selection.start;
-    const endLines = findJoinedLinesAt(value, selection.end);
+    const blocks = parseBlocks(value);
+    const endLines = findJoinedLinesAt(value, selection.end, blocks);
     const end = endLines && selection.end > endLines.start ? endLines.end : selection.end;
+    let start = findJoinedLinesAt(value, selection.start, blocks)?.start ?? selection.start;
+    const lineStart = getLineStart(value, start);
+    const front = parseLinePrefix(value.slice(lineStart, start));
+    const column = getMarkerColumn(value, {start: lineStart, end}, blocks);
+    const isMidLine = front.text !== '';
+    const isHeading = front.kind === 'heading';
+
+    // What stands in front of the text, as the lines below have to start to belong to it.
+    const continuation = (front.quote + front.indent + (isHeading ? '' : front.marker)).replace(/[^ \t>]/g, ' ');
+    const item = {contentColumn: isHeading ? getColumns(front.indent) : getContentColumn(front), quoteDepth: front.columns.length - 1};
+    const linesBelow = value.slice(lineStart, end).split('\n').slice(1);
+    const goesOn = !/\S$/.test(front.marker) && getColumns(front.indent) < (front.quote === '' ? column : 0) + 4 && linesBelow.every(line => (item.quoteDepth === 0 && isBlank(line)) || isInItem(parseLinePrefix(line), item));
+    let indentation = goesOn ? continuation : '';
+
+    if (!isMidLine && (!goesOn || isHeading || front.quote + front.marker === '')) {
+        start = lineStart + getColumnIndex(value.slice(lineStart, end), column);
+        indentation = value.slice(lineStart, start);
+    }
+
     const selectedText = value.slice(start, end);
     const marker = '`'.repeat(Math.max(3, ...(selectedText.match(/`{3,}/g) ?? []).map(run => run.length + 1)));
     const endsWithLineBreak = selectedText.endsWith('\n');
-    const before = isBlank(value.slice(getLineStart(value, start), start)) ? '' : '\n';
-    const after = !endsWithLineBreak && isBlank(value.slice(end, getLineEnd(value, end))) ? '' : '\n';
-    const codeStart = before.length + marker.length + 1;
+    const before = isMidLine ? `\n${indentation}` : '';
+    const isLineEnd = isBlank(value.slice(end, getLineEnd(value, end)));
+    let after = isLineEnd ? '' : `\n${indentation}`;
 
-    return replaceSelection(value, {start, end}, `${before}${marker}\n${selectedText}${endsWithLineBreak ? '' : '\n'}${marker}${after}`, codeStart, codeStart + selectedText.length);
+    if (endsWithLineBreak) {
+        after = '\n';
+    }
+
+    const codeStart = before.length + marker.length + 1 + indentation.length;
+
+    return replaceSelection(value, {start, end}, `${before}${marker}\n${indentation}${selectedText}${endsWithLineBreak ? '' : '\n'}${indentation}${marker}${after}`, codeStart, codeStart + selectedText.length);
 };
 
 export const applyBlockFormat = (value: string, selection: MarkdownSelection | undefined, format: MarkdownBlockFormat): MarkdownCommandResult => {

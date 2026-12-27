@@ -1,5 +1,5 @@
-import {getLineIndex, parseBlocks} from '../utils/blocks';
-import {getColumns, getLineEnd, getLineStart, isBlank, isRule, type LineMarkerKind, type LinePrefix, parseLinePrefix} from '../utils/lines';
+import {type Block, getBlocksBelow, getLineIndex, parseBlocks} from '../utils/blocks';
+import {getContentColumn, getLineEnd, getLineStart, isBlank, isInItem, isRule, type ItemColumn, type LineMarkerKind, type LinePrefix, moveIndent, moveQuote, parseLinePrefix} from '../utils/lines';
 
 import type {MarkdownCommandResult, MarkdownSelection} from '../types';
 
@@ -42,29 +42,56 @@ export const editLines = (value: string, selection: MarkdownSelection, start: nu
 };
 
 interface Line extends LinePrefix {
-    /** Columns of the indentation. */
-    columns: number;
     isBlank: boolean;
-    /** Rules and table rows, which cannot take a marker. */
+    /** Rules, tables and code blocks, which cannot take a marker. */
     isFixed: boolean;
-    quoteDepth: number;
+    isSelected: boolean;
 }
 
-interface ListItem {
-    /** Column its text started at before the edit: lines indented that far belong to the item. */
-    contentColumn: number;
+/** An item the edit gives a marker or takes it from, with the column its text started at before: lines indented that far belong to it. */
+interface ListItem extends ItemColumn {
     number: number;
-    quoteDepth: number;
-    /** Columns the lines inside the item move to the right. */
+    /** Columns the lines inside the item move to the right, or to the left when negative. */
     shift: number;
 }
 
-const getContentColumn = ({indent, marker}: LinePrefix): number => getColumns(indent + marker) + (/[ \t]$/.test(marker) ? 0 : 1);
+/** Lines that move together with the marker of a line above them. */
+interface Follower {
+    endIndex: number;
+    shifts: number[];
+    startIndex: number;
+}
 
-const isInItem = (line: Line, item: Pick<ListItem, 'contentColumn' | 'quoteDepth'>): boolean => line.columns >= item.contentColumn && line.quoteDepth === item.quoteDepth;
+const isListKind = (kind: LineMarkerKind | null): boolean => kind === 'bullet' || kind === 'ordered';
+
+const getTextColumn = ({columns}: LinePrefix): number => columns[columns.length - 1] ?? 0;
+
+/** The selected lines and all lines below them. */
+const getLines = (value: string, {end, start}: MarkdownSelection, joinedLines: ReadonlyMap<number, Block>, kind: LineMarkerKind): Line[] => {
+    const firstLine = getLineIndex(value, start);
+    const selectedCount = getLineIndex(value, end) - firstLine + 1;
+    const texts = value.slice(getLineStart(value, start)).split('\n');
+    const prefixes = texts.map(parseLinePrefix);
+
+    return prefixes.map((prefix, index) => {
+        const block = joinedLines.get(firstLine + index);
+        const nextPrefix = prefixes[index + 1];
+        let isFixed = isRule((texts[index] ?? '').slice(prefix.quote.length));
+
+        // The first line of a block can take a marker when it has one, when a code block is selected on its own, and when the rows of a table still hang below it.
+        if (block) {
+            const isCodeOnly = block.token.type === 'fence' && index === 0 && texts.slice(block.endLine - firstLine, selectedCount).every(isBlank);
+            const isHanging = block.token.type === 'table_open' && nextPrefix !== undefined && getTextColumn(nextPrefix) > getTextColumn(prefix);
+
+            isFixed = kind === 'heading' || block.startLine !== firstLine + index || !(isListKind(prefix.kind) || isCodeOnly || isHanging);
+        }
+
+        return {...prefix, isBlank: prefix.marker === '' && isBlank(prefix.text), isFixed, isSelected: index < selectedCount};
+    });
+};
 
 /** Smallest indentation of the lines from `index` on that belong to a list item; infinite when there are none. */
-const getInnerColumns = (lines: readonly Line[], index: number, item: Pick<ListItem, 'contentColumn' | 'quoteDepth'>): number => {
+const getInnerColumns = (lines: readonly Line[], index: number, item: ItemColumn): number => {
     let smallest = Infinity;
 
     for (let next = index; next < lines.length; next += 1) {
@@ -75,94 +102,161 @@ const getInnerColumns = (lines: readonly Line[], index: number, item: Pick<ListI
                 break;
             }
 
-            smallest = Math.min(smallest, line.columns);
+            smallest = Math.min(smallest, line.columns[item.quoteDepth] ?? Infinity);
         }
     }
 
     return smallest;
 };
 
+/** Puts `front` in place of the quote markers and indentation of a line, and `inserted` in place of the `removed` characters behind them. */
+const editFront = ({indent, quote}: LinePrefix, front: string, inserted = '', removed = 0): LineEdit => {
+    const column = front === quote + indent ? front.length : 0;
+
+    return {column, inserted: front.slice(column) + inserted, removed: quote.length + indent.length - column + removed};
+};
+
+/** Moves a line with the items around it. */
+const moveLine = (line: Line, shifts: readonly number[]): LineEdit => editFront(line, moveQuote(line.quote, shifts) + (line.isBlank ? line.indent : moveIndent(line.indent, shifts[line.columns.length - 1] ?? 0)));
+
+/** One shift for every entry of a line's `columns`, from the items the line stands in. */
+const getShifts = (items: readonly Pick<ListItem, 'quoteDepth' | 'shift'>[]): number[] => {
+    const shifts: number[] = [];
+
+    for (const {quoteDepth, shift} of items) {
+        shifts[quoteDepth] = shift;
+    }
+
+    return shifts;
+};
+
+/** Whether the tables, code blocks and list items that stand four or more columns in are still there without the markers above them, and no text turned into code. */
+const keepsBlocks = (blocks: readonly Block[], nextBlocks: readonly Block[], lines: readonly Line[], firstLine: number): boolean => {
+    const getKey = ({startLine, token}: Block): string => `${token.type} ${startLine}`;
+    const keys = new Set(blocks.map(getKey));
+    const nextKeys = new Set(nextBlocks.map(getKey));
+
+    const isKept = (block: Block): boolean => {
+        const line = lines[block.startLine - firstLine];
+        const {type} = block.token;
+
+        return line === undefined || getTextColumn(line) < 4 || !(type === 'table_open' || type === 'fence' || (type === 'list_item_open' && !line.isSelected)) || nextKeys.has(getKey(block));
+    };
+
+    return blocks.every(isKept) && nextBlocks.every(block => block.token.type !== 'code_block' || keys.has(getKey(block)));
+};
+
 /**
  * One block marker per selected line, behind quote markers and indentation: replaced by another kind, removed when all
- * lines have it. Nested lists are numbered on their own, and the lines inside an item move along when its marker gets
- * wider.
+ * lines have it. Nested lists are numbered on their own. The lines inside an item stay inside when its marker gets
+ * wider. When it goes they stay where they are, which lets the same command put it back, unless they would turn into
+ * code or text there. Tables and code blocks take no marker of their own; one that only works at the indentation of the
+ * text above it moves with that text.
  */
-export const applyLineMarker = (value: string, selection: MarkdownSelection, {kind, marker}: LineMarker): MarkdownCommandResult => {
+export const applyLineMarker = (value: string, selection: MarkdownSelection, {kind, marker}: LineMarker, movesOut = false): MarkdownCommandResult => {
     const start = getLineStart(value, selection.start);
     const firstLine = getLineIndex(value, start);
-    const lastLine = getLineIndex(value, selection.end);
-    const texts = value.slice(start).split('\n');
-    // Only tables and deep indentation need the structure of the whole text.
-    const blocks = texts.slice(0, lastLine - firstLine + 1).some(text => /\||\t| {4}/.test(text)) ? parseBlocks(value) : [];
-    const tableLines = new Set<number>();
+    const blocks = parseBlocks(value);
+    const blocksBelow = getBlocksBelow(blocks);
+    const joinedLines = new Map<number, Block>();
 
-    for (const {endLine, startLine, token} of blocks) {
-        for (let line = startLine; token.type === 'table_open' && line < endLine; line += 1) {
-            tableLines.add(line);
+    for (const block of blocks) {
+        for (let line = block.startLine; (block.token.type === 'table_open' || block.token.type === 'fence') && line < block.endLine; line += 1) {
+            joinedLines.set(line, block);
         }
     }
 
-    const lines = texts.map((text, index): Line => {
-        const prefix = parseLinePrefix(text);
-
-        return {...prefix, columns: getColumns(prefix.indent), isBlank: prefix.marker === '' && isBlank(prefix.text), isFixed: tableLines.has(firstLine + index) || isRule(text.slice(prefix.quote.length)), quoteDepth: prefix.quote.split('>').length - 1};
-    });
-    const selected = lines.slice(0, lastLine - firstLine + 1);
+    const lines = getLines(value, selection, joinedLines, kind);
+    const selected = lines.filter(line => line.isSelected);
     const onlyBlankLines = selected.every(line => line.isBlank);
     const remove = !onlyBlankLines && selected.every(line => line.isBlank || line.isFixed || (line.kind === kind && (kind !== 'heading' || line.marker.trimEnd() === marker.trimEnd())));
+    const isList = kind !== 'heading' && !remove;
 
     // List items that start above the selection and hold its first line.
-    const outerItems = blocks.filter(({endLine, startLine, token}) => token.type === 'list_item_open' && startLine < firstLine && firstLine < endLine).map(({endLine, startLine}) => ({contentColumn: getContentColumn(parseLinePrefix(value.split('\n')[startLine] ?? '')), endLine}));
+    const outerItems = blocks
+        .filter(({endLine, startLine, token}) => token.type === 'list_item_open' && startLine < firstLine && firstLine < endLine)
+        .map(({endLine, startLine}) => {
+            const prefix = parseLinePrefix(value.split('\n')[startLine] ?? '');
+
+            return {contentColumn: getContentColumn(prefix), endLine, quoteDepth: prefix.columns.length - 1};
+        });
     const items: ListItem[] = [];
     const edits: LineEdit[] = [];
+    let follower: Follower | null = null;
 
     for (const [index, line] of lines.entries()) {
-        const isSelected = index < selected.length;
+        const isEmpty = line.isBlank && !(line.isSelected && onlyBlankLines);
+        const quoteDepth = line.columns.length - 1;
+        // The items around the line; a blank line does not end one.
+        const outside = items.findIndex(item => !(isEmpty && quoteDepth <= item.quoteDepth) && !isInItem(line, item));
+        const around = outside === -1 ? items : items.slice(0, outside);
 
-        if (!isSelected && items.length === 0) {
+        if (follower && index >= follower.startIndex && index < follower.endIndex && (!line.isSelected || line.isFixed || line.isBlank)) {
+            edits.push(moveLine(line, follower.shifts));
+            continue;
+        }
+
+        if (!line.isSelected && around.length === 0 && !(follower && index < follower.endIndex)) {
             break;
         }
 
-        if (line.isBlank && !(isSelected && onlyBlankLines)) {
-            edits.push({column: 0, inserted: '', removed: 0});
+        if (!line.isSelected || line.isFixed || isEmpty) {
+            // The items that end here only keep their number for the next one.
+            for (const item of items.slice(around.length)) {
+                item.contentColumn = Infinity;
+            }
+
+            edits.push(moveLine(line, getShifts(around)));
             continue;
         }
 
-        let number = 0;
-        let parent = items[items.length - 1];
-
-        while (parent && !isInItem(line, parent)) {
-            number = parent.number;
-            items.pop();
-            parent = items[items.length - 1];
-        }
-
+        const columns = getTextColumn(line);
+        const number = (items[around.length]?.number ?? 0) + 1;
+        const parent = around.filter(item => item.quoteDepth === quoteDepth).pop();
         const shift = parent?.shift ?? 0;
-        const indentStart = line.quote.length;
-
-        if (!isSelected || line.isFixed || remove) {
-            edits.push(isSelected && !line.isFixed ? {column: indentStart + line.indent.length, inserted: '', removed: line.marker.length} : {column: indentStart, inserted: ' '.repeat(shift), removed: 0});
-            continue;
-        }
-
+        const movedColumns = columns + shift;
+        const outerColumn = isList && parent ? parent.contentColumn + shift : Math.max(0, ...outerItems.filter(item => firstLine + index < item.endLine && item.quoteDepth === quoteDepth && item.contentColumn <= columns).map(item => item.contentColumn));
         // Four columns further in than its surroundings a marker would only be text.
-        const outerColumn = parent?.contentColumn ?? Math.max(0, ...outerItems.filter(item => firstLine + index < item.endLine && item.contentColumn <= line.columns).map(item => item.contentColumn));
-        const columns = (line.columns - outerColumn < 4 ? line.columns : outerColumn) + shift;
-        const inserted = kind === 'ordered' ? `${number + 1}. ` : marker;
+        const nextColumns = remove || movedColumns - outerColumn < 4 ? movedColumns : outerColumn;
+        const inserted = kind === 'ordered' ? `${number}. ` : marker;
         // `- # Title` becomes `## Title`, not `## # Title`.
         const innerHeading = kind === 'heading' && line.kind !== 'heading' ? parseLinePrefix(line.text) : null;
         const replaced = line.marker.length + (innerHeading?.kind === 'heading' ? innerHeading.marker.length : 0);
 
-        edits.push(columns === line.columns ? {column: indentStart + line.indent.length, inserted, removed: replaced} : {column: indentStart, inserted: ' '.repeat(columns) + inserted, removed: line.indent.length + replaced});
+        edits.push(editFront(line, moveQuote(line.quote, getShifts(around)) + (nextColumns === columns ? line.indent : ' '.repeat(nextColumns)), remove ? '' : inserted, replaced));
+        items.length = around.length;
 
-        if (kind !== 'heading') {
-            const wasItem = line.kind === 'bullet' || line.kind === 'ordered';
-            const item = {contentColumn: wasItem ? getContentColumn(line) : line.columns + inserted.length, quoteDepth: line.quoteDepth};
-            const innerColumns = wasItem ? getInnerColumns(lines, index + 1, item) : Infinity;
+        const isItem = isListKind(line.kind);
+        const ownBlock = joinedLines.get(firstLine + index);
+        const nextLine = lines[index + 1];
+        // The rows below the first one of a table, and a list or code block further in than an indented text, belong inside of the new item.
+        const isHanging = isList && !isItem && nextLine !== undefined && (nextLine.columns[quoteDepth] ?? 0) > columns && (ownBlock?.token.type === 'table_open' || (columns > 0 && (nextLine.isFixed || isListKind(nextLine.kind))));
+        const nextContentColumn = nextColumns + inserted.length;
+        const textColumn = isItem ? getContentColumn(line) : columns;
+        const item = {contentColumn: textColumn + (isItem ? 0 : isHanging ? 1 : inserted.length), quoteDepth};
+        const innerColumns = isItem || isHanging ? getInnerColumns(lines, index + 1, item) : Infinity;
 
-            items.push({...item, number: number + 1, shift: Math.max(shift, columns + inserted.length - innerColumns)});
+        if (isList) {
+            items.push({...item, number, shift: Math.max(shift, nextContentColumn - innerColumns)});
+        } else if (isItem) {
+            items.push({...item, number: 0, shift: movesOut && innerColumns >= outerColumn + 4 && innerColumns < textColumn + 4 ? outerColumn + 3 - innerColumns : 0});
+        }
+
+        const block = ownBlock?.token.type === 'fence' ? ownBlock : blocksBelow.get(firstLine + index);
+
+        follower = null;
+
+        if (block) {
+            const startIndex = Math.max(block.startLine - firstLine, index + 1);
+            const endIndex = block.endLine - firstLine;
+            const blockColumns = getInnerColumns(lines.slice(startIndex, endIndex), 0, {contentColumn: 0, quoteDepth});
+            const blockShift = isList ? nextContentColumn - Math.min(textColumn, blockColumns) : nextColumns - textColumn;
+
+            follower = {endIndex, shifts: getShifts([...around, {quoteDepth, shift: blockShift}]), startIndex};
         }
     }
 
-    return editLines(value, selection, start, edits);
+    const result = editLines(value, selection, start, edits);
+
+    return isList || movesOut || keepsBlocks(blocks, parseBlocks(result.value), lines, firstLine) ? result : applyLineMarker(value, selection, {kind, marker}, true);
 };

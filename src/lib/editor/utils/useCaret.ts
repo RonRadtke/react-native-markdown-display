@@ -12,7 +12,7 @@ interface TextState {
 interface PendingCaret {
     /** Caret event the native input still sends for the old text: ignored until the parent replaces `value`. */
     echo: MarkdownSelection;
-    /** The echo is the caret of the raw Enter a shortcut replaced; it can also arrive after the new text and is dropped once. */
+    /** The echo is the caret of the raw Enter a shortcut replaced; it comes once, before or after the new text. */
     isRawEnter: boolean;
     value: string;
 }
@@ -40,6 +40,11 @@ export const useCaret = (value: string, controlled?: MarkdownSelection): Caret =
             const isEcho = pending?.echo.start === next.start && pending.echo.end === next.end;
 
             if (isEcho && pending?.value === value) {
+                // An Enter has one echo: a later event at the same place is the user's.
+                if (pending.isRawEnter) {
+                    pendingRef.current = null;
+                }
+
                 return true;
             }
 

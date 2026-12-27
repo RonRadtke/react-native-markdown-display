@@ -487,6 +487,51 @@ describe('MarkdownTextInput', () => {
         expect(input().props.selection).toEqual({start: 9, end: 9});
     });
 
+    test('takes a tap at the start of the new line after Enter continued a list', () => {
+        const Parent = (): React.JSX.Element => {
+            const [value, setValue] = React.useState('- item');
+
+            return <MarkdownTextInput onChangeText={setValue} toolbarItems={[]} value={value} />;
+        };
+        let tree: renderer.ReactTestRenderer | undefined;
+
+        renderer.act(() => { tree = renderer.create(<Parent />); });
+
+        const input = (): renderer.ReactTestInstance => tree!.root.findByType(TextInput);
+        const select = (caret: number): void => input().props.onSelectionChange({nativeEvent: {selection: {start: caret, end: caret}}});
+
+        renderer.act(() => { select(6); });
+        // Both events of the native Enter arrive before the new text is rendered.
+        renderer.act(() => {
+            input().props.onChangeText('- item\n');
+            select(7);
+        });
+
+        expect(input().props.value).toBe('- item\n- ');
+        expect(input().props.selection).toEqual({start: 9, end: 9});
+
+        renderer.act(() => { select(7); });
+
+        expect(input().props.selection).toEqual({start: 7, end: 7});
+    });
+
+    test('takes the next caret after a parent rejected an Enter', () => {
+        let tree: renderer.ReactTestRenderer | undefined;
+
+        renderer.act(() => { tree = renderer.create(<MarkdownTextInput onChangeText={() => undefined} toolbarItems={[]} value={'- ab cd'} />); });
+
+        const input = (): renderer.ReactTestInstance => tree!.root.findByType(TextInput);
+        const select = (caret: number): void => renderer.act(() => { input().props.onSelectionChange({nativeEvent: {selection: {start: caret, end: caret}}}); });
+
+        select(4);
+        renderer.act(() => { input().props.onChangeText('- ab\n cd'); });
+        select(5);
+        expect(input().props.selection).toEqual({start: 4, end: 4});
+
+        select(5);
+        expect(input().props.selection).toEqual({start: 5, end: 5});
+    });
+
     describe('typing after a command', () => {
         /** A parent that commits every change, with the native input played by the test: text first, then the caret. */
         const renderEditor = (initial: string, onEach: (value: string) => string = value => value) => {

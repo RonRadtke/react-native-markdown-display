@@ -360,7 +360,7 @@ describe('applyToolbarAction', () => {
 /** Runs a command on a text with the selection marked by [ ] (or | for a caret, ¦ when the text holds pipes) and marks the result the same way. */
 const run = (marked: string, command: (value: string, selection: {end: number; start: number}) => {selection: {end: number; start: number}; value: string}): string => {
     const mark = marked.includes('¦') ? '¦' : '|';
-    const caret = marked.indexOf(mark);
+    const caret = marked.includes('[') ? -1 : marked.indexOf(mark);
     const start = caret === -1 ? marked.indexOf('[') : caret;
     const end = caret === -1 ? marked.indexOf(']') - 1 : caret;
     const value = caret === -1 ? marked.replace('[', '').replace(']', '') : marked.replace(mark, '');
@@ -499,6 +499,61 @@ describe('commands next to a table', () => {
 
         expect(once.value).toBe(expected);
         expect(applyBlockFormat(once.value, once.selection, format).value).toBe(table);
+    });
+});
+
+describe('block commands keep lists, quotes, code blocks and tables intact', () => {
+    const code = (indentation: string, caret = ''): string => ['```sh', `npm i${caret}`, '```'].map(line => indentation + line).join('\n');
+    const table = (indentation: string, caret = ''): string => ['| A | B |', '|---|---|', `| 1 | 2${caret} |`].map(line => indentation + line).join('\n');
+    const unmark = (marked: string): string => marked.replace(marked.includes('¦') ? '¦' : /[[\]]/g, '');
+
+    test.each([
+        ['words in a list item', 'code-block', '1. Install:\n   [npm i]\n2. Run it', '1. Install:\n   ```\n   [npm i]\n   ```\n2. Run it'],
+        ['words in the last line of an item', 'code-block', '- a\n  [npm i]', '- a\n  ```\n  [npm i]\n  ```'],
+        ['a whole line of a list item', 'code-block', '1. Install:\n[   npm i]\n2. Run it', '1. Install:\n   ```\n   [npm i]\n   ```\n2. Run it'],
+        ['words behind four spaces', 'code-block', '    [npm i]\nnext', '```\n[    npm i]\n```\nnext'],
+        ['the text of a list item', 'code-block', '- [npm i]\n- b', '- ```\n  [npm i]\n  ```\n- b'],
+        ['words in a quote', 'code-block', '> [npm i]\n> b', '> ```\n> [npm i]\n> ```\n> b'],
+        ['the text of a heading', 'code-block', '# [Title]\ntext', '```\n[# Title]\n```\ntext'],
+        ['two items from the text of the first', 'code-block', '- [a\n- b]\ntext', '```\n[- a\n- b]\n```\ntext'],
+        ['code in a nested item', 'blockquote', `- Setup\n  - Install:\n${code('    ', '¦')}\n  - Run`, `- Setup\n  - Install:\n${code('    > ', '¦')}\n  - Run`],
+        ['code indented by four spaces', 'blockquote', `1. Install\n\n${code('    ', '¦')}\n\n2. Run`, `1. Install\n\n${code('    > ', '¦')}\n\n2. Run`],
+        ['a text directly above a table', 'blockquote', `Intro:¦\n${table('')}\n\nend`, `> Intro:¦\n${table('> ')}\n\nend`],
+        ['a text and the table below it', 'bullet-list', `[Intro:\n${table('')}]\n\nend`, `- [Intro:\n${table('  ')}]\n\nend`],
+        ['a text directly above a table', 'ordered-list', `Intro:¦\n${table('')}\n\nend`, `1. Intro:¦\n${table('   ')}\n\nend`],
+        ['a text above a table in a quote', 'bullet-list', `> Intro:¦\n${table('> ')}`, `> - Intro:¦\n${table('>   ')}`],
+        ['a text above indented code', 'bullet-list', 'Install¦\n\n    npm i\n\nend', '- Install¦\n\n      npm i\n\nend'],
+        ['a list with code', 'bullet-list', `[- Install:\n${code('  ')}\n- Run]`, `[Install:\n${code('  ')}\nRun]`],
+        ['a nested list with code', 'bullet-list', `[- Setup\n  - Install:\n${code('    ')}\n  - Run]`, `[Setup\n  Install:\n${code('   ')}\n  Run]`],
+        ['the opening line of a code block', 'bullet-list', '```sh¦\nnpm i\n```\nend', '- ```sh¦\n  npm i\n  ```\nend'],
+        ['an item that starts with a table', 'bullet-list', '- | A¦ |\n  |---|\n  | 1 |', '| A¦ |\n  |---|\n  | 1 |'],
+        ['an item below which a list goes on', 'bullet-list', '- a\n    - b¦\n        - c', '- a\n    b¦\n     - c', '- a\n    - b\n      - c'],
+    ] as const)('%s: %s, and back', (_name, format, marked, expected, back: string = unmark(marked)) => {
+        const once = block(marked, format);
+
+        expect(once).toBe(expected);
+        expect(unmark(block(once, format))).toBe(back);
+    });
+
+    test.each([
+        ['code moves along when a list becomes numbered', 'ordered-list', `[- Install:\n${code('  ')}\n- Run]`, `1. [Install:\n${code('   ')}\n2. Run]`],
+        ['a quote stays in an item that becomes numbered', 'ordered-list', '- Ask Tom:¦\n  > when is it due?\n- Call Ann', '1. Ask Tom:¦\n   > when is it due?\n- Call Ann'],
+        ['an item indented by a tab keeps its list', 'ordered-list', '[- a\n\t- b]\n\t  - c', '1. [a\n\t1. b]\n\t   - c'],
+        ['a heading above a table becomes an item with the table', 'bullet-list', `## Intro:¦\n${table('')}`, `- Intro:¦\n${table('  ')}`],
+        ['the opening line of a code block takes no heading', 'heading-two', 'Try this:\n```sh¦\nnpm i\n```\nThen restart.', 'Try this:\n```sh¦\nnpm i\n```\nThen restart.'],
+        ['code stays code without the item around it', 'ordered-list', `1. Install¦\n\n${code('    ')}`, `Install¦\n\n${code('   ')}`],
+        ['code stays code below a heading', 'heading-one', `1. Install¦\n\n${code('    ')}`, `# Install¦\n\n${code('   ')}`],
+        ['a list stays a list without the item around it', 'ordered-list', '1. a¦\n    - b\n    - c', 'a¦\n   - b\n   - c'],
+        ['a table takes the text above it out of a quote', 'blockquote', `> Intro:\n${table('> ', '¦')}`, `Intro:\n${table('', '¦')}`],
+    ] as const)('%s', (_name, format, marked, expected) => {
+        expect(block(marked, format)).toBe(expected);
+    });
+
+    test('a table and an empty code block go behind the items below the caret', () => {
+        const list = '1. First\n2. Second¦\n    - detail a\n    - detail b\n3. Third';
+
+        expect(block(list, 'code-block')).toBe('1. First\n2. Second\n    - detail a\n    - detail b\n```\n[\n]\n```\n3. Third');
+        expect(run(list, (value, selection) => applyTableFormat(value, selection, {columns: 1, rows: 1}))).toBe('1. First\n2. Second\n    - detail a\n    - detail b\n\n| [Column 1] |\n| --- |\n| Value |\n\n3. Third');
     });
 });
 
