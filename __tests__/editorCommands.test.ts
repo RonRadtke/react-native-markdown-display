@@ -357,16 +357,17 @@ describe('applyToolbarAction', () => {
     });
 });
 
-/** Runs a command on a text with the selection marked by [ ] (or | for a caret) and marks the result the same way. */
+/** Runs a command on a text with the selection marked by [ ] (or | for a caret, ¦ when the text holds pipes) and marks the result the same way. */
 const run = (marked: string, command: (value: string, selection: {end: number; start: number}) => {selection: {end: number; start: number}; value: string}): string => {
-    const caret = marked.indexOf('|');
+    const mark = marked.includes('¦') ? '¦' : '|';
+    const caret = marked.indexOf(mark);
     const start = caret === -1 ? marked.indexOf('[') : caret;
     const end = caret === -1 ? marked.indexOf(']') - 1 : caret;
-    const value = caret === -1 ? marked.replace('[', '').replace(']', '') : marked.replace('|', '');
+    const value = caret === -1 ? marked.replace('[', '').replace(']', '') : marked.replace(mark, '');
     const result = command(value, {start, end});
     const {selection} = result;
 
-    return selection.start === selection.end ? `${result.value.slice(0, selection.start)}|${result.value.slice(selection.start)}` : `${result.value.slice(0, selection.start)}[${result.value.slice(selection.start, selection.end)}]${result.value.slice(selection.end)}`;
+    return selection.start === selection.end ? `${result.value.slice(0, selection.start)}${mark}${result.value.slice(selection.start)}` : `${result.value.slice(0, selection.start)}[${result.value.slice(selection.start, selection.end)}]${result.value.slice(selection.end)}`;
 };
 const block = (marked: string, format: Parameters<typeof applyBlockFormat>[2]): string => run(marked, (value, selection) => applyBlockFormat(value, selection, format));
 const inline = (marked: string, format: Parameters<typeof applyInlineFormat>[2]): string => run(marked, (value, selection) => applyInlineFormat(value, selection, format));
@@ -402,6 +403,23 @@ describe('block commands replace a marker instead of stacking another', () => {
         expect(block(marked, format)).toBe(expected);
     });
 
+    test.each([
+        ['a heading in a list item', '- # Title|', 'heading-two', '## Title|'],
+        ['a tab before a title', 'text\n\tTitle|', 'heading-one', 'text\n# Title|'],
+        ['four spaces that would make it code', 'text\n\n    item|', 'bullet-list', 'text\n\n- item|'],
+        ['four spaces inside a list item', '- a\n\n    text|', 'bullet-list', '- a\n\n    - text|'],
+        ['nested items', '[- a\n  - b\n    - c\n- d]', 'ordered-list', '1. [a\n   1. b\n      1. c\n2. d]'],
+        ['the lines inside an item', '- a|\n  - b\n\n  text\n- c', 'ordered-list', '1. a|\n   - b\n\n   text\n- c'],
+        ['code inside an item', '- a|\n  ```\n    x\n  ```\nend', 'ordered-list', '1. a|\n   ```\n     x\n   ```\nend'],
+        ['an item whose lines are indented far enough', '- a|\n    - b', 'ordered-list', '1. a|\n    - b'],
+        ['a rule', '---|', 'bullet-list', '---|'],
+        ['a rule between lines', '[a\n\n---\n\nb]', 'bullet-list', '- [a\n\n---\n\n- b]'],
+        ['a list around a rule', '[- a\n\n---\n\n- b]', 'bullet-list', '[a\n\n---\n\nb]'],
+        ['a table row', '| a¦ |\n|---|\n| b |', 'bullet-list', '| a¦ |\n|---|\n| b |'],
+    ] as const)('handles %s', (_name, marked, format, expected) => {
+        expect(block(marked, format)).toBe(expected);
+    });
+
     test('a mixed selection gets the format on every line instead of toggling each', () => {
         expect(block('[- a\nb]', 'bullet-list')).toBe('- [a\n- b]');
     });
@@ -419,6 +437,10 @@ describe('code blocks and tables stand on their own lines', () => {
         ['at the start of a line', 'one\n|two', 'one\n```\n[\n]\n```\ntwo'],
         ['on an empty line', 'one\n|\ntwo', 'one\n```\n[\n]\n```\ntwo'],
         ['around a part of a line', 'keep [this] text', 'keep \n```\n[this]\n```\n text'],
+        ['around whole lines', 'a\n[b\n]c', 'a\n```\n[b\n]```\nc'],
+        ['below code that is only indented', '    ```js\n    x\n\ntext|\n\nmore', '    ```js\n    x\n\ntext\n```\n[\n]\n```\n\nmore'],
+        ['below a quote with an open fence', '> ```\n> x\n\ntext|', '> ```\n> x\n\ntext\n```\n[\n]\n```'],
+        ['below an underlined heading', 'Title|\n---\ntext', 'Title\n---\n```\n[\n]\n```\ntext'],
         ['around text that holds a fence', '[x\n```\na\n```]', '````\n[x\n```\na\n```]\n````'],
     ])('code block %s', (_name, marked, expected) => {
         expect(block(marked, 'code-block')).toBe(expected);
@@ -429,6 +451,9 @@ describe('code blocks and tables stand on their own lines', () => {
         ['with the caret on the opening line', 'x\n```|\na\n```', 'x\n|a'],
         ['without a closing fence', '```\na|', 'a|'],
         ['with tildes', '~~~\na|\n~~~', 'a|'],
+        ['and keeps the list item it stands in', '1. a\n2. ```sh\n   npm| i\n   ```\n3. b', '1. a\n2. npm| i\n3. b'],
+        ['and keeps the lines of the item', '- ```\n  a\n    b|\n  ```', '- a\n    b|'],
+        ['in a quote', '> ```\n> a|\n> ```\n> b', '> a|\n> b'],
         ['with the whole block selected', 'x\n[```\na\n```]', 'x\n[a]'],
     ])('code block toggles off %s', (_name, marked, expected) => {
         expect(block(marked, 'code-block')).toBe(expected);
@@ -444,6 +469,36 @@ describe('code blocks and tables stand on their own lines', () => {
         ['into an empty text', '|', table],
     ])('table %s', (_name, marked, expected) => {
         expect(run(marked, (value, selection) => applyTableFormat(value, selection, {columns: 1, rows: 1}))).toBe(expected);
+    });
+});
+
+describe('commands next to a table', () => {
+    const table = '| Column 1 |\n| --- |\n| Value |';
+    const insertTable = (value: string, selection: {end: number; start: number}): ReturnType<typeof applyTableFormat> => applyTableFormat(value, selection, {columns: 1, rows: 1});
+    const first = insertTable('', {start: 0, end: 0});
+
+    test('a second table goes below the first', () => {
+        expect(insertTable(first.value, first.selection).value).toBe(`${table}\n\n${table}`);
+    });
+
+    test('a table goes below the row with the caret', () => {
+        expect(run('| a |\n|---|\n| b¦ |\n| c |\n\nend', insertTable).replace(/[[\]]/g, '')).toBe(`| a |\n|---|\n| b |\n| c |\n\n${table}\n\nend`);
+    });
+
+    test('a code block goes below the row with the caret', () => {
+        expect(block('| a¦ |\n|---|\n| b |', 'code-block')).toBe('| a |\n|---|\n| b |\n```\n[\n]\n```');
+    });
+
+    test.each([
+        ['blockquote', '> | Column 1 |\n> | --- |\n> | Value |'],
+        ['code-block', `\`\`\`\n${table}\n\`\`\``],
+        ['bullet-list', table],
+        ['heading-one', table],
+    ] as const)('%s takes the whole table and gives it back', (format, expected) => {
+        const once = applyBlockFormat(first.value, first.selection, format);
+
+        expect(once.value).toBe(expected);
+        expect(applyBlockFormat(once.value, once.selection, format).value).toBe(table);
     });
 });
 

@@ -3,8 +3,40 @@ import renderer from 'react-test-renderer';
 import {Text, TextInput} from 'react-native';
 
 import {type MarkdownManagedTextInputProps, MarkdownTextInput} from '../src';
+import type {MarkdownTextInputCommandPayload} from '../src';
+
+const renderInput = (props: React.ComponentProps<typeof MarkdownTextInput>): renderer.ReactTestRenderer => {
+    let tree: renderer.ReactTestRenderer | undefined;
+    renderer.act(() => { tree = renderer.create(<MarkdownTextInput {...props} />); });
+    if (!tree) {
+        throw new Error('Failed to render MarkdownTextInput');
+    }
+    return tree;
+};
 
 describe('MarkdownTextInput', () => {
+    test('uses the current value, selection, and callbacks when a pending command resolves', async () => {
+        let resolvePayload: (payload: MarkdownTextInputCommandPayload | null) => void = () => {};
+        const pendingPayload = new Promise<MarkdownTextInputCommandPayload | null>((resolve) => { resolvePayload = resolve; });
+        const oldOnChangeText = jest.fn();
+        const onChangeText = jest.fn();
+        const onCommand = jest.fn();
+        const tree = renderInput({value: 'Hello', onChangeText: oldOnChangeText, resolveCommandPayload: () => pendingPayload});
+        const button = tree.root.find((node) => node.props.accessibilityLabel === 'Bold' && typeof node.props.onPress === 'function');
+        renderer.act(() => { button.props.onPress(); });
+        renderer.act(() => {
+            tree.update(<MarkdownTextInput value="Hello!" selection={{start: 5, end: 6}} onChangeText={onChangeText} onCommand={onCommand} />);
+        });
+        await renderer.act(async () => {
+            resolvePayload({command: 'bold'});
+            await pendingPayload;
+        });
+
+        expect(oldOnChangeText).not.toHaveBeenCalled();
+        expect(onChangeText).toHaveBeenCalledWith('Hello**!**');
+        expect(onCommand).toHaveBeenCalledWith({command: 'bold'}, {value: 'Hello**!**', selection: {start: 7, end: 8}});
+    });
+
     test('uses the command payload resolver for link commands', async () => {
         const onChangeText = jest.fn();
         const resolveCommandPayload = jest.fn(async () => ({
@@ -435,6 +467,26 @@ describe('MarkdownTextInput', () => {
         jest.useRealTimers();
     });
 
+    test('keeps the caret after the list marker when the raw Enter caret arrives after a synchronous commit', () => {
+        const Parent = (): React.JSX.Element => {
+            const [value, setValue] = React.useState('- item');
+
+            return <MarkdownTextInput onChangeText={setValue} toolbarItems={[]} value={value} />;
+        };
+        let tree: renderer.ReactTestRenderer | undefined;
+
+        renderer.act(() => { tree = renderer.create(<Parent />); });
+
+        const input = (): renderer.ReactTestInstance => tree!.root.findByType(TextInput);
+
+        renderer.act(() => { input().props.onSelectionChange({nativeEvent: {selection: {start: 6, end: 6}}}); });
+        renderer.act(() => { input().props.onChangeText('- item\n'); });
+        renderer.act(() => { input().props.onSelectionChange({nativeEvent: {selection: {start: 7, end: 7}}}); });
+
+        expect(input().props.value).toBe('- item\n- ');
+        expect(input().props.selection).toEqual({start: 9, end: 9});
+    });
+
     describe('typing after a command', () => {
         /** A parent that commits every change, with the native input played by the test: text first, then the caret. */
         const renderEditor = (initial: string, onEach: (value: string) => string = value => value) => {
@@ -512,6 +564,25 @@ describe('MarkdownTextInput', () => {
             editor.select(1);
 
             expect(editor.input().selection).toEqual({start: 1, end: 1});
+        });
+
+        test('the selection stays when the parent rejects a command, for example at a length limit', async () => {
+            const editor = renderEditor('meeting', () => 'meeting');
+
+            editor.select(0, 4);
+            await editor.press('Bold');
+
+            expect(editor.input().selection).toEqual({start: 0, end: 4});
+        });
+
+        test('the selection comes back with the text when the parent undoes a command', async () => {
+            const editor = renderEditor('meeting');
+
+            editor.select(0, 4);
+            await editor.press('Bold');
+            editor.setText('meeting');
+
+            expect(editor.input().selection).toEqual({start: 0, end: 4});
         });
 
         test('the caret follows when the parent changes the result of a command', async () => {

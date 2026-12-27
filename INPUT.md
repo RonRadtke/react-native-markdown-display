@@ -471,7 +471,7 @@ When `enableShortcuts` is `true`:
 - nested items and lists inside quotes continue at the same level, task items continue with an open box
 - pressing Enter in the middle of an item splits it into two items
 - pressing Enter on an empty blockquote/list marker exits that marker
-- Enter is left alone inside fenced code blocks and after a rule such as `* * *`
+- Enter is left alone inside fenced code blocks and after a rule such as `* * *`; in a code block inside a quote the `> ` continues
 
 These are plain markdown text transforms, not rich-text behaviors.
 
@@ -501,7 +501,7 @@ Editor-specific props:
 | `value` | required | Markdown string |
 | `onChangeText` | required | Called with the updated markdown |
 | `toolbarItems` | built-in bold/italic/inline-code items | Toolbar items for this input |
-| `selection` | internal selection state | Controlled selection |
+| `selection` | internal selection state | Controlled selection. After an Enter shortcut the new caret is not reported, so use `enableShortcuts={false}` with it |
 | `enableShortcuts` | `true` | Enables Enter-based markdown shortcuts |
 | `resolveCommandPayload` | `undefined` | Async or sync payload resolver used before applying a command |
 | `onCommand` | `undefined` | Receives the payload plus the resulting markdown/selection |
