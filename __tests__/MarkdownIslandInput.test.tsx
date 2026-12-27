@@ -1,5 +1,5 @@
 import React from 'react';
-import {TextInput, View} from 'react-native';
+import {Text, TextInput, View} from 'react-native';
 import renderer from 'react-test-renderer';
 
 import {findTables, MarkdownIslandInput, MarkdownStyledTextInput, MarkdownTableEditor, setTableCell} from '../src';
@@ -640,6 +640,113 @@ describe('MarkdownIslandInput', () => {
         act(() => tree.root.findAllByType(MarkdownTableEditor)[1]!.findByType(TextInput).props.onFocus({nativeEvent: {}}));
 
         expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(2);
+    });
+
+    describe('input props', () => {
+        const cellProps = {autoCapitalize: 'none', autoCorrect: false, inputAccessoryViewID: 'bar', keyboardAppearance: 'dark', keyboardType: 'email-address', maxFontSizeMultiplier: 1.5, returnKeyType: 'next', selectionColor: 'red', spellCheck: false} as const;
+
+        test('the live cell takes the keyboard and appearance props', () => {
+            const {tree} = renderIslands(VALUE, {end: 1, start: 1}, cellProps);
+            const text = cellButton(tree, 'row 2, column 1').findByType(Text);
+
+            // The cells without an input scale their text like the live one.
+            expect(text.props.maxFontSizeMultiplier).toBe(1.5);
+
+            act(() => cellButton(tree, 'row 2, column 1').props.onPress());
+            expect(tree.root.findByType(MarkdownTableEditor).findByType(TextInput).props).toMatchObject(cellProps);
+            expect(prose(tree)[1]!.props).toMatchObject(cellProps);
+        });
+
+        test('a changed prop reaches the grids', () => {
+            let setSpellCheck: (spellCheck: boolean) => void = () => undefined;
+            const Parent = (): React.JSX.Element => {
+                const [spellCheck, setCurrent] = React.useState(true);
+
+                setSpellCheck = setCurrent;
+
+                return <MarkdownIslandInput onChangeText={() => undefined} selection={{end: 1, start: 1}} spellCheck={spellCheck} value={VALUE} />;
+            };
+            let tree: renderer.ReactTestRenderer | undefined;
+
+            act(() => {
+                tree = renderer.create(<Parent />);
+            });
+            act(() => cellButton(tree!, 'row 2, column 1').props.onPress());
+            act(() => setSpellCheck(false));
+            expect(tree!.root.findByType(MarkdownTableEditor).findByType(TextInput).props.spellCheck).toBe(false);
+        });
+
+        test('onKeyPress hears the keys of the live cell', () => {
+            const first = jest.fn();
+            const second = jest.fn();
+            const event = {nativeEvent: {key: 'a'}};
+            const handlers = [first, second];
+            let update: () => void = () => undefined;
+            const Parent = (): React.JSX.Element => {
+                const [index, setIndex] = React.useState(0);
+
+                update = () => setIndex(1);
+
+                return <MarkdownIslandInput onChangeText={() => undefined} onKeyPress={handlers[index]!} selection={{end: 1, start: 1}} value={VALUE} />;
+            };
+            let tree: renderer.ReactTestRenderer | undefined;
+
+            act(() => {
+                tree = renderer.create(<Parent />);
+            });
+            act(() => cellButton(tree!, 'row 2, column 1').props.onPress());
+            act(() => tree!.root.findByType(MarkdownTableEditor).findByType(TextInput).props.onKeyPress(event));
+            expect(first.mock.calls).toEqual([[event]]);
+
+            act(() => update());
+            act(() => tree!.root.findByType(MarkdownTableEditor).findByType(TextInput).props.onKeyPress(event));
+            expect(second.mock.calls).toEqual([[event]]);
+            expect(first).toHaveBeenCalledTimes(1);
+        });
+
+        test('identifying props stay on the first prose input', () => {
+            const ids = {accessibilityLabel: 'Message', 'aria-label': 'Message', id: 'message', nativeID: 'message', testID: 'message'};
+            const none = {accessibilityLabel: undefined, 'aria-label': undefined, id: undefined, nativeID: undefined, testID: undefined};
+            const pick = (input: renderer.ReactTestInstance): object => Object.fromEntries(Object.keys(ids).map(name => [name, input.props[name]]));
+            const {tree} = renderIslands(VALUE, {end: 1, start: 1}, ids);
+
+            expect(prose(tree).map(pick)).toEqual([ids, none]);
+
+            setValue(tree, 'No table');
+            expect(prose(tree).map(pick)).toEqual([ids]);
+        });
+    });
+
+    test('a ref callback called with null, as React 18 does, releases the cell input', () => {
+        const ref = React.createRef<TextInput>();
+        const {tree} = renderIslands(`${VALUE}\n${TABLE}\n`, {end: 1, start: 1}, {ref});
+        const first = prose(tree)[0]!.findByType(TextInput).instance;
+        const refOf = (grid: number): React.RefCallback<TextInput> => tree.root.findAllByType(MarkdownTableEditor)[grid]!.find(node => typeof node.props.inputRef === 'function').props.inputRef;
+
+        act(() => cellButton(tree, 'row 2, column 1').props.onPress());
+
+        const cell = tree.root.findAllByType(MarkdownTableEditor)[0]!.findByType(TextInput).instance;
+
+        expect(ref.current === cell).toBe(true);
+        // React 18 ignores a returned cleanup and logs an error for it.
+        expect(refOf(0)(cell)).toBeUndefined();
+        act(() => {
+            refOf(0)(null);
+        });
+        expect(ref.current === first).toBe(true);
+
+        // The next grid's input mounts before the input of the grid the focus leaves is gone.
+        act(() => {
+            refOf(0)(cell);
+        });
+        act(() => cellButton(tree, 'row 2, column 2', 1).props.onPress());
+
+        const next = tree.root.findAllByType(MarkdownTableEditor)[1]!.findByType(TextInput).instance;
+
+        act(() => {
+            refOf(0)(null);
+        });
+        expect(ref.current === next).toBe(true);
     });
 
     test('autoFocus applies to the first mount only', () => {

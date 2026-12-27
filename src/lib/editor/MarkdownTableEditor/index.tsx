@@ -31,12 +31,17 @@ export interface MarkdownTablePart {
     value: string;
 }
 
-/** What `MarkdownIslandInput` shares with its grids: the texts they edit, and a hook for the live cell input. */
+/** The editor's input props a live cell takes. */
+export type MarkdownTableCellInputProps = Pick<TextInputProps, 'autoCapitalize' | 'autoCorrect' | 'inputAccessoryViewID' | 'keyboardAppearance' | 'keyboardType' | 'maxFontSizeMultiplier' | 'returnKeyType' | 'selectionColor' | 'spellCheck'>;
+
+/** What `MarkdownIslandInput` shares with its grids: the texts they edit, and what their live cell input needs from it. */
 export interface MarkdownTableIslandContextValue {
+    cellInputProps: MarkdownTableCellInputProps;
     markdownit: MarkdownIt | undefined;
+    onKeyPress: TextInputProps['onKeyPress'];
     parts: readonly MarkdownTablePart[];
-    /** Called with the live cell input when it mounts; returns what to do when it unmounts. */
-    trackInput: (input: TextInput) => () => void;
+    /** Called when a live cell input mounts and when it unmounts. */
+    trackInput: (input: TextInput, mounted: boolean) => void;
     underline: boolean | undefined;
 }
 
@@ -136,10 +141,11 @@ interface GridHandlers {
 
 interface GridViewProps {
     active: ActiveCell | null;
+    cellInputProps: MarkdownTableCellInputProps | undefined;
     dark: boolean;
     editable: boolean;
     handlers: GridHandlers;
-    inputRef: (input: TextInput | null) => (() => void) | undefined;
+    inputRef: (input: TextInput | null) => void;
     lines: ReadonlyMap<number, MarkdownEditorLine>;
     /** The controlled selection of the live input. */
     liveSelection: MarkdownSelection | undefined;
@@ -157,9 +163,9 @@ interface GridViewProps {
 const nextAlignment = (alignment: MarkdownTableAlignment): MarkdownTableAlignment => NEXT_ALIGNMENT[String(alignment)] ?? null;
 
 /** The rendered grid only depends on its table's text and the styling of its rows; `table` and `lines` themselves change with every edit of the value. */
-const sameGrid = (previous: GridViewProps, next: GridViewProps): boolean => previous.source === next.source && previous.rowKeys === next.rowKeys && previous.active === next.active && previous.liveSelection?.start === next.liveSelection?.start && previous.liveSelection?.end === next.liveSelection?.end && previous.dark === next.dark && previous.editable === next.editable && previous.showEditAsMarkdown === next.showEditAsMarkdown && previous.overrides === next.overrides && previous.textStyle === next.textStyle && previous.style === next.style && previous.handlers === next.handlers && previous.inputRef === next.inputRef;
+const sameGrid = (previous: GridViewProps, next: GridViewProps): boolean => previous.source === next.source && previous.rowKeys === next.rowKeys && previous.active === next.active && previous.liveSelection?.start === next.liveSelection?.start && previous.liveSelection?.end === next.liveSelection?.end && previous.dark === next.dark && previous.editable === next.editable && previous.showEditAsMarkdown === next.showEditAsMarkdown && previous.overrides === next.overrides && previous.textStyle === next.textStyle && previous.style === next.style && previous.handlers === next.handlers && previous.inputRef === next.inputRef && previous.cellInputProps === next.cellInputProps;
 
-const GridView = React.memo(function GridView({active, dark, editable, handlers, inputRef, lines, liveSelection, overrides, showEditAsMarkdown, style, table, textStyle}: GridViewProps): React.JSX.Element {
+const GridView = React.memo(function GridView({active, cellInputProps, dark, editable, handlers, inputRef, lines, liveSelection, overrides, showEditAsMarkdown, style, table, textStyle}: GridViewProps): React.JSX.Element {
     const palette = dark ? darkPalette : lightPalette;
     const columnCount = table.alignments.length;
     const selectedRow = active?.row ?? table.rows.length - 1;
@@ -188,14 +194,14 @@ const GridView = React.memo(function GridView({active, dark, editable, handlers,
 
             return (
                 <View key={column} role={role} style={cellStyle}>
-                    <TextInput accessibilityLabel={label} autoFocus multiline onBlur={event => handlers.blur(cell, event)} onChangeText={text => handlers.changeText(cell, text)} onFocus={handlers.focus} onKeyPress={event => handlers.keyPress(cell, event)} onSelectionChange={event => handlers.selectionChange(cell, event)} onSubmitEditing={() => handlers.moveDown(cell.row, cell.column)} ref={inputRef} scrollEnabled={false} selection={liveSelection} style={[baseText, styles.cellInput]} submitBehavior="submit" value={cell.text} />
+                    <TextInput {...cellInputProps} accessibilityLabel={label} autoFocus multiline onBlur={event => handlers.blur(cell, event)} onChangeText={text => handlers.changeText(cell, text)} onFocus={handlers.focus} onKeyPress={event => handlers.keyPress(cell, event)} onSelectionChange={event => handlers.selectionChange(cell, event)} onSubmitEditing={() => handlers.moveDown(cell.row, cell.column)} ref={inputRef} scrollEnabled={false} selection={liveSelection} style={[baseText, styles.cellInput]} submitBehavior="submit" value={cell.text} />
                 </View>
             );
         }
 
         return (
             <Pressable accessibilityLabel={label} accessibilityState={{disabled: !editable}} accessibilityValue={{text: cellAt(table, row, column)?.markdown ?? ''}} disabled={!editable} key={column} onPress={() => handlers.select(row, column)} role={role} style={cellStyle}>
-                <Text style={baseText}>
+                <Text maxFontSizeMultiplier={cellInputProps?.maxFontSizeMultiplier} style={baseText}>
                     {cellRuns(lines.get(table.rows[row]!.start), cellAt(table, row, column)).map((run, index) =>
                         run.styleKey ? (
                             <Text key={index} style={resolve(run.styleKey)}>
@@ -276,12 +282,28 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
     const table = useMemo(() => (shared ? shared.tables : findTables(value, options))[tableIndex], [options, shared, tableIndex, value]);
     const lines = useMemo<ReadonlyMap<number, MarkdownEditorLine>>(() => shared?.lines ?? new Map(buildMarkdownEditorModel(value, options).lines.map(line => [line.start, line])), [options, shared, value]);
     const trackInput = island?.trackInput;
-    const inputRef = useCallback((input: TextInput | null): (() => void) | undefined => (input && trackInput ? trackInput(input) : undefined), [trackInput]);
+    const onKeyPress = island?.onKeyPress;
+    const liveInput = useRef<TextInput | null>(null);
+    // React 18 ignores a returned cleanup: the null call releases the input in every version.
+    const inputRef = useCallback(
+        (input: TextInput | null): void => {
+            if (liveInput.current) {
+                trackInput?.(liveInput.current, false);
+            }
+
+            liveInput.current = input;
+
+            if (input) {
+                trackInput?.(input, true);
+            }
+        },
+        [trackInput],
+    );
     const [active, setActive] = useState<ActiveCell | null>(null);
-    const latest = useRef({options, props, table});
+    const latest = useRef({onKeyPress, options, props, table});
 
     useLayoutEffect(() => {
-        latest.current = {options, props, table};
+        latest.current = {onKeyPress, options, props, table};
     });
 
     const handlers = useMemo<GridHandlers>(() => {
@@ -365,6 +387,8 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
             },
             focus: event => current().props.onFocus?.(event),
             keyPress: (cell, event) => {
+                latest.current.onKeyPress?.(event);
+
                 // Browsers move the focus on Tab; native platforms type a tab character, handled as a change.
                 if (Platform.OS !== 'web' || event.nativeEvent.key !== 'Tab') {
                     return;
@@ -433,7 +457,7 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
         return {end: textOffset(source, cell.text, selection.end), start: textOffset(source, cell.text, selection.start)};
     };
 
-    return <GridView active={active} dark={dark} editable={editable} handlers={handlers} inputRef={inputRef} lines={lines} liveSelection={active?.live ? cellSelection(active) : undefined} overrides={overrides} rowKeys={table.rows.map(row => lines.get(row.start)?.key ?? '').join(' ')} showEditAsMarkdown={onEditAsMarkdown !== undefined} source={value.slice(table.start, table.end)} style={style} table={table} textStyle={textStyle} />;
+    return <GridView active={active} cellInputProps={island?.cellInputProps} dark={dark} editable={editable} handlers={handlers} inputRef={inputRef} lines={lines} liveSelection={active?.live ? cellSelection(active) : undefined} overrides={overrides} rowKeys={table.rows.map(row => lines.get(row.start)?.key ?? '').join(' ')} showEditAsMarkdown={onEditAsMarkdown !== undefined} source={value.slice(table.start, table.end)} style={style} table={table} textStyle={textStyle} />;
 };
 
 export default MarkdownTableEditor;

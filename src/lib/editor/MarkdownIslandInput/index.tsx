@@ -2,7 +2,7 @@ import React, {useCallback, useContext, useEffect, useMemo, useRef, useState} fr
 import {type NativeSyntheticEvent, ScrollView, type StyleProp, StyleSheet, TextInput, type TextInputSelectionChangeEventData, type TextStyle, View} from 'react-native';
 
 import MarkdownStyledTextInput, {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
-import MarkdownTableEditor, {MarkdownTableIslandContext, type MarkdownTableIslandContextValue, type MarkdownTablePart, textChange} from '../MarkdownTableEditor';
+import MarkdownTableEditor, {type MarkdownTableCellInputProps, MarkdownTableIslandContext, type MarkdownTableIslandContextValue, type MarkdownTablePart, textChange} from '../MarkdownTableEditor';
 import styles from './style';
 import {buildMarkdownEditorModel, type MarkdownSpanOptions} from '../utils/markdownSpans';
 import {findTables, type MarkdownTable} from '../utils/tableModel';
@@ -72,6 +72,8 @@ const FIRST_KEY = 'prose:start';
 const CELL_KEY = 'cell';
 /** How long a blurred prose input holds the split when a new one would remove other inputs: the focus event of the input the focus went to follows the blur event. */
 const RESPLIT_DELAY = 100;
+/** The props that identify one element; of several prose inputs only the first one has them. */
+const UNNAMED = {accessibilityLabel: undefined, 'aria-label': undefined, id: undefined, nativeID: undefined, testID: undefined};
 const LEAD_RE = /^(?:\r\n|\r|\n)(?:[ \t]*(?:\r\n|\r|\n))*/;
 const TRAIL_RE = /(?:\r\n|\r|\n)(?:[ \t]*(?:\r\n|\r|\n))*$/;
 const BREAK_RE = /^(?:\r\n|\r|\n)/;
@@ -228,6 +230,7 @@ const splitValue = (value: string, islands: readonly IslandSegment[], focused: F
  */
 const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputProps>(function MarkdownIslandInput(props, ref) {
     const {autoFocus, colorScheme, editable, formatStyles, markdownit, maxLength, onBlur, onChangeText, onContentSizeChange, onFocus, onSelectionChange, placeholder, selection, style, underline, value, ...inputProps} = props;
+    const {autoCapitalize, autoCorrect, inputAccessoryViewID, keyboardAppearance, keyboardType, maxFontSizeMultiplier, onKeyPress, readOnly, returnKeyType, selectionColor, spellCheck} = inputProps;
     const context = useContext(MarkdownStyledTextContext);
     const parser = markdownit ?? context.markdownit;
     const recognizeUnderline = underline ?? context.underline;
@@ -292,18 +295,15 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
 
     // A grid's live cell input mounts when a cell is tapped or reached with Tab or Enter, and takes the focus.
     const trackInput = useCallback(
-        (input: TextInput): (() => void) => {
-            inputs.current.set(CELL_KEY, input);
-            focusedKey.current = CELL_KEY;
+        (input: TextInput, mounted: boolean): void => {
+            if (mounted) {
+                inputs.current.set(CELL_KEY, input);
+                focusedKey.current = CELL_KEY;
+            } else if (inputs.current.get(CELL_KEY) === input) {
+                inputs.current.delete(CELL_KEY);
+            }
+
             repoint();
-
-            return () => {
-                if (inputs.current.get(CELL_KEY) === input) {
-                    inputs.current.delete(CELL_KEY);
-                }
-
-                repoint();
-            };
         },
         [repoint],
     );
@@ -324,12 +324,13 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
     const proseKeys = segments.flatMap(segment => (segment.kind === 'prose' ? [segment.key] : [])).join(' ');
     // One ref callback per prose input: a new callback would detach and attach the input on every render.
     const proseRefs = useMemo(() => new Map(proseKeys.split(' ').map((key): [string, (instance: TextInput | null) => void] => [key, instance => registerInput(key, instance)])), [proseKeys, registerInput]);
-    const gridEditable = editable !== false && inputProps.readOnly !== true;
+    const gridEditable = editable !== false && readOnly !== true;
     const {color, fontFamily, fontSize, fontStyle, fontVariant, fontWeight, letterSpacing, lineHeight, textAlign, textAlignVertical, textTransform, writingDirection} = StyleSheet.flatten(style) ?? {};
     // The text part of the input style (the container keeps the box: border, padding, size). It is kept while its values do not change, so unchanged grids are not drawn again.
     const textStyle = useMemo<StyleProp<TextStyle>>(() => [{color, fontFamily, fontSize, fontStyle, fontVariant, fontWeight, letterSpacing, lineHeight, textAlign, textAlignVertical, textTransform, writingDirection}, styles.prose], [color, fontFamily, fontSize, fontStyle, fontVariant, fontWeight, letterSpacing, lineHeight, textAlign, textAlignVertical, textTransform, writingDirection]);
+    const cellInputProps = useMemo<MarkdownTableCellInputProps>(() => ({autoCapitalize, autoCorrect, inputAccessoryViewID, keyboardAppearance, keyboardType, maxFontSizeMultiplier, returnKeyType, selectionColor, spellCheck}), [autoCapitalize, autoCorrect, inputAccessoryViewID, keyboardAppearance, keyboardType, maxFontSizeMultiplier, returnKeyType, selectionColor, spellCheck]);
     // The grids share the parsed parts instead of each parsing its text again.
-    const shared = useMemo<MarkdownTableIslandContextValue>(() => ({markdownit: parser, parts: [head, tail], trackInput, underline: recognizeUnderline}), [head, parser, recognizeUnderline, tail, trackInput]);
+    const shared = useMemo<MarkdownTableIslandContextValue>(() => ({cellInputProps, markdownit: parser, onKeyPress, parts: [head, tail], trackInput, underline: recognizeUnderline}), [cellInputProps, head, onKeyPress, parser, recognizeUnderline, tail, trackInput]);
 
     // "Edit as markdown" and Tab out of a grid move the focus into a prose input once it is mounted.
     useEffect(() => {
@@ -497,6 +498,7 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
                         ) : (
                             <MarkdownStyledTextInput
                                 {...inputProps}
+                                {...(position === 0 ? null : UNNAMED)}
                                 autoFocus={segment.key === FIRST_KEY ? firstAutoFocus : false}
                                 colorScheme={colorScheme}
                                 editable={editable}
