@@ -5,7 +5,7 @@ import {darkPalette, decorations, lightPalette} from './style';
 import {buildMarkdownEditorModel, type MarkdownEditorLine, type MarkdownStyleKey} from '../utils/markdownSpans';
 import {useForwardedInputRef} from '../utils/useForwardedInputRef';
 
-import type {MarkdownEditorColorScheme, MarkdownStyledTextInputProps, MarkdownStyledTextOptions, MarkdownStyledTextStyles} from '../types';
+import type {MarkdownEditorColorScheme, MarkdownInputInstance, MarkdownStyledTextInputProps, MarkdownStyledTextOptions, MarkdownStyledTextStyles} from '../types';
 
 /**
  * Default styling options for `MarkdownStyledTextInput`, so a parent such as
@@ -115,7 +115,7 @@ interface SurfaceState {
  * does not allow children together with `value`), a rejected edit cannot be
  * reverted in place: the input is recreated with the previous text instead.
  */
-const MarkdownStyledTextInput = React.forwardRef<TextInput, MarkdownStyledTextInputProps>(function MarkdownStyledTextInput({colorScheme, formatStyles, markdownit, onChangeText, style, underline, value, ...textInputProps}, ref) {
+const MarkdownStyledTextInput = React.forwardRef<MarkdownInputInstance, MarkdownStyledTextInputProps>(function MarkdownStyledTextInput({colorScheme, formatStyles, markdownit, onChangeText, style, underline, value, ...textInputProps}, ref) {
     const context = useContext(MarkdownStyledTextContext);
     const scheme = colorScheme ?? context.colorScheme ?? 'light';
     const overrides = formatStyles ?? context.formatStyles;
@@ -123,7 +123,7 @@ const MarkdownStyledTextInput = React.forwardRef<TextInput, MarkdownStyledTextIn
     const parser = markdownit ?? context.markdownit;
     const model = useMemo(() => buildMarkdownEditorModel(value, {markdownit: parser, underline: recognizeUnderline}), [parser, recognizeUnderline, value]);
     const resolve = useMemo(() => createStyleResolver(scheme, overrides), [overrides, scheme]);
-    const inputRef = useRef<TextInput | null>(null);
+    const inputRef = useRef<MarkdownInputInstance | null>(null);
     const setInputRef = useForwardedInputRef(ref, inputRef);
     const [surface, setSurface] = useState<SurfaceState>({generation: 0, nativeText: value, pending: null, restoreFocus: false});
 

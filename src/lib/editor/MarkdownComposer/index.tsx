@@ -7,7 +7,7 @@ import MarkdownPreview from '../MarkdownPreview';
 import MarkdownTextInput from '../MarkdownTextInput';
 import styles from './style';
 
-import type {MarkdownComposerMode, MarkdownComposerProps, MarkdownTextInputCommandPayload} from '../types';
+import type {MarkdownComposerMode, MarkdownComposerProps, MarkdownInputInstance, MarkdownTextInputCommandPayload} from '../types';
 
 const DEFAULT_COMPACT_MAX_HEIGHT = 110;
 const DEFAULT_LINK_URL = 'https://';
@@ -76,7 +76,7 @@ const getDefaultCommandPayload = (command: MarkdownTextInputCommandPayload['comm
     return {command};
 };
 
-const MarkdownComposer = React.forwardRef<TextInput, MarkdownComposerProps>(function MarkdownComposer({compactToolbarItems, composerStyle, expandedToolbarItems = DEFAULT_EXPANDED_TOOLBAR_ITEMS, initialMode = 'compact', minimizedToolbarItems, onModeChange, previewEnabled = false, previewEmptyState, previewLabel, previewProps, previewToggleLabels = DEFAULT_PREVIEW_TOGGLE_LABELS, resolveCommandPayload, renderExpandButtonLabel, style, textInputStyle, value, ...textInputProps}, ref) {
+const MarkdownComposer = React.forwardRef<MarkdownInputInstance, MarkdownComposerProps>(function MarkdownComposer({compactToolbarItems, composerStyle, expandedToolbarItems = DEFAULT_EXPANDED_TOOLBAR_ITEMS, initialMode = 'compact', minimizedToolbarItems, onModeChange, previewEnabled = false, previewEmptyState, previewLabel, previewProps, previewToggleLabels = DEFAULT_PREVIEW_TOGGLE_LABELS, resolveCommandPayload, renderExpandButtonLabel, style, textInputStyle, value, ...textInputProps}, ref) {
     const [mode, setMode] = useState<MarkdownComposerMode>(initialMode);
     const [promptState, setPromptState] = useState<ComposerPromptState>(null);
     const [isPreviewVisible, setIsPreviewVisible] = useState(false);

@@ -1,5 +1,5 @@
 import React, {useMemo, useRef, useState} from 'react';
-import {type NativeSyntheticEvent, Pressable, Text, TextInput, type TextInputContentSizeChangeEventData, type TextInputSelectionChangeEventData, View} from 'react-native';
+import {Pressable, Text, TextInput, type TextInputProps, View} from 'react-native';
 
 import {applyToolbarAction} from '../commands/formatMarkdown';
 import {executeCommand} from '../commands/executeCommand';
@@ -9,7 +9,7 @@ import {applyMarkdownShortcut} from '../utils/shortcuts';
 import {normalizeSelection} from '../utils/selection';
 import {useCommittedValue} from '../utils/useCommittedValue';
 
-import type {MarkdownCommand, MarkdownManagedTextInputProps, MarkdownSelection, MarkdownTextInputProps, MarkdownToolbarButtonItem, MarkdownToolbarCommandItem, MarkdownToolbarItem, MarkdownToolbarMenuItem} from '../types';
+import type {MarkdownCommand, MarkdownInputInstance, MarkdownManagedTextInputProps, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownTextInputProps, MarkdownToolbarButtonItem, MarkdownToolbarCommandItem, MarkdownToolbarItem, MarkdownToolbarMenuItem} from '../types';
 
 const DEFAULT_TOOLBAR_ACCESSIBILITY_LABELS: Record<MarkdownCommand, string> = {bold: 'Bold', italic: 'Italic', underline: 'Underline', strikethrough: 'Strikethrough', 'inline-code': 'Inline code', 'heading-one': 'Heading one', 'heading-two': 'Heading two', 'heading-three': 'Heading three', blockquote: 'Block quote', 'bullet-list': 'Bullet list', 'ordered-list': 'Ordered list', 'code-block': 'Code block', link: 'Insert link', table: 'Insert table'};
 
@@ -48,7 +48,7 @@ interface PendingCaret {
     value: string;
 }
 
-const MarkdownTextInput = React.forwardRef<TextInput, MarkdownTextInputProps>(function MarkdownTextInput({onChangeText, onCommand, onSelectionChange, inputComponent: InputComponent, selection, style, toolbarItems = DEFAULT_TEXT_INPUT_TOOLBAR_ITEMS, compactMaxHeight, enableShortcuts = true, multiline = true, numberOfLines, resolveCommandPayload, value, ...textInputProps}, ref) {
+const MarkdownTextInput = React.forwardRef<MarkdownInputInstance, MarkdownTextInputProps>(function MarkdownTextInput({onChangeText, onCommand, onSelectionChange, inputComponent: InputComponent, selection, style, toolbarItems = DEFAULT_TEXT_INPUT_TOOLBAR_ITEMS, compactMaxHeight, enableShortcuts = true, multiline = true, numberOfLines, resolveCommandPayload, value, ...textInputProps}, ref) {
     const [internalSelection, setInternalSelection] = useState(() => normalizeSelection(value, selection));
     const [contentHeight, setContentHeight] = useState<number | null>(null);
     const [openMenuIndex, setOpenMenuIndex] = useState<number | null>(null);
@@ -58,7 +58,7 @@ const MarkdownTextInput = React.forwardRef<TextInput, MarkdownTextInputProps>(fu
     const disabled = textInputProps.editable === false || textInputProps.readOnly === true;
     const latest = useCommittedValue({disabled, normalizedSelection, onChangeText, onCommand, resolveCommandPayload, selection, value});
 
-    const handleSelectionChange = (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>): void => {
+    const handleSelectionChange = (event: MarkdownSelectionChangeEvent): void => {
         const pending = pendingCaretRef.current;
         const next = event.nativeEvent.selection;
 
@@ -129,7 +129,7 @@ const MarkdownTextInput = React.forwardRef<TextInput, MarkdownTextInputProps>(fu
         current.onChangeText(result.value);
     };
 
-    const handleContentSizeChange = (event: NativeSyntheticEvent<TextInputContentSizeChangeEventData>): void => {
+    const handleContentSizeChange = (event: Parameters<NonNullable<TextInputProps['onContentSizeChange']>>[0]): void => {
         setContentHeight(event.nativeEvent.contentSize.height);
         textInputProps.onContentSizeChange?.(event);
     };

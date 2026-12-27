@@ -1,6 +1,6 @@
 import type MarkdownIt from 'markdown-it';
-import type {ForwardRefExoticComponent, ReactNode, RefAttributes} from 'react';
-import type {NativeSyntheticEvent, StyleProp, TextInput, TextInputProps, TextInputSelectionChangeEventData, TextStyle, ViewStyle} from 'react-native';
+import type {ComponentPropsWithRef, ForwardRefExoticComponent, ReactNode, Ref, RefAttributes} from 'react';
+import type {StyleProp, TextInput, TextInputProps, TextStyle, ViewStyle} from 'react-native';
 import type AstRenderer from '../view/AstRenderer';
 import type {MarkdownStyleKey} from './utils/markdownSpans';
 import type {MarkdownParser, MarkdownStyleMap, OnLinkPress, RenderRules, TextComponent} from '../view/types';
@@ -15,14 +15,20 @@ export interface MarkdownCommandResult {
     value: string;
 }
 
+/** Event of `onSelectionChange`, derived because React Native 0.87 no longer exports the event data types. */
+export type MarkdownSelectionChangeEvent = Parameters<NonNullable<TextInputProps['onSelectionChange']>>[0];
+
+/** The native input behind a ref: `TextInput` is also a type only before React Native 0.87. */
+export type MarkdownInputInstance = ComponentPropsWithRef<typeof TextInput>['ref'] extends Ref<infer Instance> | undefined ? Instance : never;
+
 export interface MarkdownManagedTextInputProps extends Omit<TextInputProps, 'onChangeText' | 'onSelectionChange' | 'selection' | 'value'> {
     onChangeText: (value: string) => void;
-    onSelectionChange?: (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => void;
+    onSelectionChange?: (event: MarkdownSelectionChangeEvent) => void;
     selection: MarkdownSelection;
     value: string;
 }
 
-export type MarkdownInputComponent = ForwardRefExoticComponent<MarkdownManagedTextInputProps & RefAttributes<TextInput>>;
+export type MarkdownInputComponent = ForwardRefExoticComponent<MarkdownManagedTextInputProps & RefAttributes<MarkdownInputInstance>>;
 
 export type MarkdownInlineFormat = 'bold' | 'italic' | 'underline' | 'strikethrough' | 'inline-code';
 
@@ -107,7 +113,7 @@ export interface MarkdownTextInputProps extends Omit<TextInputProps, 'onChangeTe
     inputComponent?: MarkdownInputComponent;
     onChangeText: (value: string) => void;
     onCommand?: (payload: MarkdownTextInputCommandPayload, result: MarkdownCommandResult) => void;
-    onSelectionChange?: (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => void;
+    onSelectionChange?: (event: MarkdownSelectionChangeEvent) => void;
     resolveCommandPayload?: MarkdownCommandPayloadResolver;
     selection?: MarkdownSelection;
     toolbarItems?: readonly MarkdownToolbarItem[];
@@ -171,7 +177,7 @@ export interface MarkdownTableEditorProps extends MarkdownStyledTextOptions {
     /** Called when the cell input gets focus. */
     onFocus?: TextInputProps['onFocus'];
     /** Selection changes of the cell input, in offsets of the whole value. */
-    onSelectionChange?: ((event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => void) | undefined;
+    onSelectionChange?: ((event: MarkdownSelectionChangeEvent) => void) | undefined;
     /** Controlled selection in offsets of the whole value, for example after a toolbar command; applied to the live cell when it lies inside that cell. */
     selection?: MarkdownSelection | undefined;
     style?: StyleProp<ViewStyle> | undefined;
@@ -183,6 +189,8 @@ export interface MarkdownTableEditorProps extends MarkdownStyledTextOptions {
 }
 
 export interface MarkdownEditorProps extends Omit<TextInputProps, 'children' | 'onChangeText' | 'onSelectionChange' | 'selection' | 'style' | 'value'>, MarkdownStyledTextOptions {
+    /** Called with every caret move or selection the native input reports, also after a command. */
+    onSelectionChange?: (event: MarkdownSelectionChangeEvent) => void;
     containerStyle?: StyleProp<ViewStyle>;
     editorStyle?: StyleProp<TextStyle>;
     /** Continue lists and quotes on Enter and exit them on an empty item. Defaults to true. */

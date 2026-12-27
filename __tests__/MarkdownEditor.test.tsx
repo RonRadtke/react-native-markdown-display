@@ -363,4 +363,43 @@ describe('MarkdownEditor', () => {
             expect(tree.root.findAllByType(MarkdownStyledTextInput)).toHaveLength(1);
         });
     });
+
+    test('reports native caret moves', () => {
+        const onSelectionChange = jest.fn();
+        let tree: renderer.ReactTestRenderer | undefined;
+
+        renderer.act(() => {
+            tree = renderer.create(<MarkdownEditor onChangeText={jest.fn()} onSelectionChange={onSelectionChange} value="hello" />);
+        });
+        renderer.act(() => tree!.root.findByType(TextInput).props.onSelectionChange({nativeEvent: {selection: {end: 3, start: 1}}}));
+
+        expect(onSelectionChange).toHaveBeenCalledTimes(1);
+        expect(onSelectionChange.mock.calls[0][0].nativeEvent.selection).toEqual({end: 3, start: 1});
+        expect(tree!.root.findByType(TextInput).props.selection).toEqual({end: 3, start: 1});
+    });
+
+    test('keeps the focus when the mode changes while typing, and only then', () => {
+        const focused: string[] = [];
+        const ref = (input: {focus: () => void} | null): void => {
+            if (input) {
+                jest.spyOn(input, 'focus').mockImplementation(() => focused.push('focus'));
+            }
+        };
+        const render = (mode: 'plaintext' | 'wysiwyg'): React.JSX.Element => <MarkdownEditor mode={mode} onChangeText={jest.fn()} ref={ref} value="hello" />;
+        let tree: renderer.ReactTestRenderer | undefined;
+
+        renderer.act(() => {
+            tree = renderer.create(render('plaintext'));
+        });
+        renderer.act(() => tree!.update(render('wysiwyg')));
+        expect(focused).toHaveLength(0);
+
+        renderer.act(() => tree!.root.findByType(TextInput).props.onFocus({nativeEvent: {}}));
+        renderer.act(() => tree!.update(render('plaintext')));
+        expect(focused).toHaveLength(1);
+
+        renderer.act(() => tree!.root.findByType(TextInput).props.onBlur({nativeEvent: {}}));
+        renderer.act(() => tree!.update(render('wysiwyg')));
+        expect(focused).toHaveLength(1);
+    });
 });
