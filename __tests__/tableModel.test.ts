@@ -252,6 +252,27 @@ describe('table edits', () => {
         }
     });
 
+    test.each([
+        ['"line one\nline two"\tx', [['line one line two', 'x']]],
+        ['a\t"say ""hi"""\nb\tc', [['a', 'say "hi"'], ['b', 'c']]],
+        ['"a\tb"\tc', [['a\tb', 'c']]],
+        ['"one\r\ntwo"\r\n"three\nfour"\r\n', [['one two'], ['three four']]],
+        ['\t"x\ny"', [['', 'x y']]],
+        // A spreadsheet quotes a cell only for a line break, a tab or a quote in it: other quotes are text.
+        ['"a"\t"b" c', [['"a"', '"b" c']]],
+        ['5" pipe\t6"\nx\ty', [['5" pipe', '6"'], ['x', 'y']]],
+        ['"open\tx\ny\tz', [['"open', 'x'], ['y', 'z']]],
+    ])('pasteTableCells reads spreadsheet quoting: %j', (tsv, cells) => {
+        const source = '| a | b |\n|---|---|\n|  |  |\n|  |  |\n';
+        const table = findTables(source)[0]!;
+        const edit = pasteTableCells(source, table, 1, 0, tsv);
+        const rows = findTables(edit.value)[0]!.rows.slice(1);
+
+        expect(edit.status).toBe('ok');
+        expect(cells.map((row, index) => rows[index]!.cells.slice(0, row.length).map(entry => entry.content))).toEqual(cells);
+        expect(rows).toHaveLength(2);
+    });
+
     test('pasteTableCells fills cells and grows the table', () => {
         const source = documentWith('| Lang | Ops |\n|:-----|----:|\n| C++  | 2 * 3 |');
         const table = onlyTable(source);

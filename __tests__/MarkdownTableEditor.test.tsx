@@ -4,6 +4,7 @@ import renderer from 'react-test-renderer';
 
 import {addTableColumn, addTableRow, findTables, MarkdownTableEditor, pasteTableCells, removeTableColumn, removeTableRow, setTableAlignment, setTableCell} from '../src';
 import type {MarkdownSelection, MarkdownTableEditorProps} from '../src';
+import * as tableModel from '../src/lib/editor/utils/tableModel';
 
 const VALUE = 'Intro\n\n| Name | Ops |\n|:-----|----:|\n| C++  | 2 * 3 |\n\nOutro\n';
 
@@ -138,6 +139,36 @@ describe('MarkdownTableEditor', () => {
         expect(input(tree).props.value).toBe('Rust');
     });
 
+    test.each([
+        ['one\ntwo', 'one two'],
+        ['12 Main St\r\nSpringfield\rUSA', '12 Main St Springfield USA'],
+        ['line\n', 'line'],
+        ['"one\ntwo"', '"one two"'],
+    ])('a paste without a tab stays in its cell: %j', (pasted, expected) => {
+        const initial = '| a | b |\n|---|---|\n| x | 1 |\n| below | 2 |\n';
+        const {tree, value} = renderEditor({}, initial);
+
+        press(cell(tree, 2, 1));
+        // Pasted between "x " and the end of the cell.
+        type(tree, `x ${pasted}`);
+        expect(value()).toBe(initial.replace('| x |', `| x ${expected} |`));
+        expect(input(tree).props.accessibilityLabel).toBe('row 2, column 1');
+        expect(input(tree).props.value).not.toMatch(/[\r\n]/);
+    });
+
+    test('a pasted range reads quoted spreadsheet cells', () => {
+        const initial = '| a | b |\n|---|---|\n| x | 1 |\n| below | 2 |\n';
+        const {tree, value} = renderEditor({}, initial);
+
+        press(cell(tree, 2, 1));
+        type(tree, 'x"line one\r\nline two"\t"say ""hi"""\r\nlast\t"quoted"');
+        expect(findTables(value())[0]!.rows.map(row => row.cells.map(entry => entry.content))).toEqual([
+            ['a', 'b'],
+            ['xline one line two', 'say "hi"'],
+            ['last', '"quoted"'],
+        ]);
+    });
+
     test('typing into a cell that holds a tab edits only that cell', () => {
         const initial = '| a\tb | c |\n|---|---|\n| 1 | 2 |\n';
         const {tree, value} = renderEditor({}, initial);
@@ -263,6 +294,84 @@ describe('MarkdownTableEditor', () => {
         run('Remove row', removeTableRow(VALUE, table, 1).value);
         run('Remove column', removeTableColumn(VALUE, table, 0).value);
         run('Change column alignment', setTableAlignment(VALUE, table, 0, 'center').value);
+    });
+
+    test('the remove actions wait for a selected cell', () => {
+        const {changes, tree, value} = renderEditor();
+        const states = (): boolean[][] => ['Remove row', 'Remove column'].map(label => [action(tree, label).props.disabled, action(tree, label).props.accessibilityState.disabled]);
+
+        expect(states()).toEqual([
+            [true, true],
+            [true, true],
+        ]);
+
+        press(cell(tree, 2, 1));
+        expect(states()).toEqual([
+            [false, false],
+            [false, false],
+        ]);
+
+        // The header cannot be removed.
+        press(cell(tree, 1, 1));
+        expect(states()).toEqual([
+            [true, true],
+            [false, false],
+        ]);
+
+        press(cell(tree, 2, 1));
+        press(action(tree, 'Remove row'));
+        expect(value()).toBe(removeTableRow(VALUE, findTables(VALUE)[0]!, 1).value);
+        // The selected row is gone.
+        expect(states()).toEqual([
+            [true, true],
+            [true, true],
+        ]);
+        expect(changes).toHaveLength(1);
+    });
+
+    test('the action buttons are at least 44 high', () => {
+        const {tree} = renderEditor({onEditAsMarkdown: jest.fn()});
+        const buttons = tree.root.findAll(node => node.props.accessibilityRole === 'button' && typeof node.props.onPress === 'function');
+
+        expect(buttons).toHaveLength(6);
+
+        for (const button of buttons) {
+            expect(StyleSheet.flatten(button.props.style).minHeight).toBeGreaterThanOrEqual(44);
+        }
+    });
+
+    test('a failed edit is not committed', () => {
+        const {changes, tree} = renderEditor();
+        const failed = {status: 'failed', value: 'not the table'} as const;
+        const spies = [jest.spyOn(tableModel, 'setTableCell').mockReturnValue(failed), jest.spyOn(tableModel, 'fillTableCells').mockReturnValue(failed), jest.spyOn(tableModel, 'addTableRow').mockReturnValue(failed)];
+
+        try {
+            press(cell(tree, 2, 1));
+            type(tree, 'C++ x');
+            // The cell shows the source again.
+            expect(input(tree).props.value).toBe('C++');
+            type(tree, 'C++a\tb');
+            expect(input(tree).props.value).toBe('C++');
+            press(action(tree, 'Add row'));
+            // Enter in the last row stays in its cell.
+            renderer.act(() => {
+                input(tree).props.onSubmitEditing();
+            });
+            expect(input(tree).props.accessibilityLabel).toBe('row 2, column 1');
+            expect(changes).toEqual([]);
+        } finally {
+            spies.forEach(spy => spy.mockRestore());
+        }
+    });
+
+    test('an edit that would dissolve the table is refused', () => {
+        const initial = '\n1. one\n> q|``\n --- |:---:\n';
+        const {changes, tree} = renderEditor({}, initial);
+
+        press(cell(tree, 1, 1));
+        type(tree, '\\|\\');
+        expect(changes).toEqual([]);
+        expect(findTables(tree.root.findByType(MarkdownTableEditor).props.value)).toHaveLength(1);
     });
 
     test('reports the caret in offsets of the whole value', () => {

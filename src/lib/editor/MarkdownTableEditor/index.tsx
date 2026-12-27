@@ -5,7 +5,7 @@ import {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
 import {darkPalette, lightPalette} from '../MarkdownStyledTextInput/style';
 import styles from './style';
 import {buildMarkdownEditorModel, type MarkdownEditorLine, type MarkdownSpanOptions, type MarkdownStyledRun, type MarkdownStyleKey} from '../utils/markdownSpans';
-import {addTableColumn, addTableRow, fillTableCells, findTables, type MarkdownTable, type MarkdownTableAlignment, type MarkdownTableCell, type MarkdownTableEdit, removeTableColumn, removeTableRow, setTableAlignment, setTableCell, splitTableTsv, toTableCellMarkdown} from '../utils/tableModel';
+import {addTableColumn, addTableRow, fillTableCells, findTables, LINE_BREAK_RE, type MarkdownTable, type MarkdownTableAlignment, type MarkdownTableCell, type MarkdownTableEdit, removeTableColumn, removeTableRow, setTableAlignment, setTableCell, splitTableTsv, toTableCellMarkdown} from '../utils/tableModel';
 
 import type MarkdownIt from 'markdown-it';
 import type {MarkdownSelection, MarkdownStyledTextStyles, MarkdownTableEditorProps} from '../types';
@@ -213,8 +213,8 @@ const GridView = React.memo(function GridView({active, dark, editable, handlers,
     const actions: {action: GridAction; disabled: boolean; label: string; name: string}[] = [
         {action: 'add-row', disabled: false, label: 'Add row', name: '+ Row'},
         {action: 'add-column', disabled: false, label: 'Add column', name: '+ Column'},
-        {action: 'remove-row', disabled: table.rows.length < 2 || selectedRow === 0, label: 'Remove row', name: '− Row'},
-        {action: 'remove-column', disabled: columnCount < 2, label: 'Remove column', name: '− Column'},
+        {action: 'remove-row', disabled: active === null || table.rows.length < 2 || selectedRow === 0, label: 'Remove row', name: '− Row'},
+        {action: 'remove-column', disabled: active === null || columnCount < 2, label: 'Remove column', name: '− Column'},
         {action: 'align', disabled: false, label: 'Change column alignment', name: `Align: ${ALIGNMENT_LABELS[String(table.alignments[selectedColumn] ?? null)]}`},
     ];
 
@@ -236,8 +236,10 @@ const GridView = React.memo(function GridView({active, dark, editable, handlers,
             {editable ? (
                 <View style={styles.actions}>
                     {actions.map(action => (
-                        <Pressable accessibilityLabel={action.label} accessibilityRole="button" accessibilityState={{disabled: action.disabled}} disabled={action.disabled} key={action.label} onPress={() => handlers.run(action.action, selectedRow, selectedColumn)} style={[styles.action, dark ? styles.actionDark : null, action.disabled ? styles.actionDisabled : null]}>
-                            <Text style={[styles.actionText, dark ? styles.actionTextDark : null]}>{action.name}</Text>
+                        <Pressable accessibilityLabel={action.label} accessibilityRole="button" accessibilityState={{disabled: action.disabled}} disabled={action.disabled} key={action.label} onPress={() => handlers.run(action.action, selectedRow, selectedColumn)} style={styles.actionTarget}>
+                            <View style={[styles.action, dark ? styles.actionDark : null, action.disabled ? styles.actionDisabled : null]}>
+                                <Text style={[styles.actionText, dark ? styles.actionTextDark : null]}>{action.name}</Text>
+                            </View>
                         </Pressable>
                     ))}
                 </View>
@@ -253,8 +255,10 @@ const GridView = React.memo(function GridView({active, dark, editable, handlers,
  * other table functions), so the rest of the value stays byte-identical.
  *
  * Enter moves down and adds a row below the last one, Tab moves right (on the
- * web Shift+Tab moves left), and a paste with tabs or line breaks fills the
- * cells to the right and below. `onExit` reports Tab past the last cell and
+ * web Shift+Tab moves left), and a paste with a tab in it fills the cells to
+ * the right and below; without a tab its line breaks become spaces. Rows and
+ * columns are removed only while a cell is selected, and an edit that would
+ * break the table is not written. `onExit` reports Tab past the last cell and
  * Shift+Tab before the first one. `selection`, in offsets of the whole value,
  * is applied to the live cell when it lies inside it.
  */
@@ -283,23 +287,24 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
     const handlers = useMemo<GridHandlers>(() => {
         // Called from events only, after the layout effect stored the props of the last render.
         const current = (): {options: MarkdownSpanOptions; props: MarkdownTableEditorProps; table: MarkdownTable} => ({...latest.current, table: latest.current.table!});
-        const commit = (edit: MarkdownTableEdit): void => {
+        /** Returns false for an edit after which markdown-it would not see the intended table; it is not written. */
+        const commit = (edit: MarkdownTableEdit): boolean => {
             const {props: currentProps} = current();
 
-            if (edit.value !== currentProps.value) {
+            if (edit.status !== 'failed' && edit.value !== currentProps.value) {
                 currentProps.onChangeText(edit.value);
             }
+
+            return edit.status !== 'failed';
         };
         const select = (row: number, column: number): void => setActive({column, live: true, reported: null, row, selection: null, text: cellAt(current().table, row, column)?.markdown ?? ''});
 
         const moveDown = (row: number, column: number): void => {
             const {options: currentOptions, props: currentProps, table: currentTable} = current();
 
-            if (row + 1 >= currentTable.rows.length) {
-                commit(addTableRow(currentProps.value, currentTable, currentTable.rows.length, currentOptions));
+            if (row + 1 < currentTable.rows.length || commit(addTableRow(currentProps.value, currentTable, currentTable.rows.length, currentOptions))) {
+                select(row + 1, column);
             }
-
-            select(row + 1, column);
         };
 
         const moveRight = (row: number, column: number): void => {
@@ -341,8 +346,8 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
                 } else if (inserted === '\n' || inserted === '\r' || inserted === '\r\n') {
                     // Enter, also over a selection (the web types it as a line break): moves down, the cell keeps its text.
                     moveDown(cell.row, cell.column);
-                } else if (/[\t\r\n]/.test(inserted)) {
-                    // A spreadsheet paste at the caret (tabs between cells, line breaks between rows); the text around it stays in the cells at its ends.
+                } else if (inserted.includes('\t')) {
+                    // A spreadsheet range pasted at the caret; the text around it stays in the cells at its ends.
                     const values = splitTableTsv(inserted);
                     const first = values[0]!;
                     const last = values[values.length - 1]!;
@@ -351,8 +356,11 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
                     last[last.length - 1] = last[last.length - 1]! + cell.text.slice(start + removed);
                     commit(fillTableCells(currentProps.value, currentTable, cell.row, cell.column, values, currentOptions));
                 } else {
-                    setActive({...cell, text});
-                    commit(setTableCell(currentProps.value, currentTable, cell.row, cell.column, text, currentOptions));
+                    // Without a tab a paste belongs to this cell, which holds no line breaks.
+                    const line = cell.text.slice(0, start) + inserted.replace(LINE_BREAK_RE, ' ') + cell.text.slice(start + removed);
+
+                    setActive({...cell, text: line});
+                    commit(setTableCell(currentProps.value, currentTable, cell.row, cell.column, line, currentOptions));
                 }
             },
             focus: event => current().props.onFocus?.(event),
