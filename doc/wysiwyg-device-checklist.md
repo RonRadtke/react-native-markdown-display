@@ -69,5 +69,19 @@ with the mode toggle set to "Rich text".
 - [ ] Mixed font sizes on one input (a heading above body text) keep the caret height
       and line spacing sane on both platforms.
 
+## Table grids (`tableEditing="grid"`)
+
+- [ ] Tap a cell; the keyboard comes up. Tab or Enter to the next cell; the keyboard
+      stays up without flickering (one cell input is mounted per table at a time).
+- [ ] Japanese or Korean input inside a cell composes normally.
+- [ ] Enter in a cell moves down (iOS and Android send it to `onSubmitEditing`); in the
+      last row it adds a row.
+- [ ] Paste two lines copied from a spreadsheet into a cell; they fill the cells
+      below and to the right.
+- [ ] Type a `|` in a cell; the value gets `\|` and the table keeps its columns.
+- [ ] Scroll a wide table horizontally; the column widths look reasonable.
+- [ ] VoiceOver and TalkBack announce the grid, rows and cells ("row r, column c").
+- [ ] Move from the prose before a table into its first cell and back.
+
 Record the device, OS version, React Native version and the outcome of each item
 in the pull request that promotes the rich mode.

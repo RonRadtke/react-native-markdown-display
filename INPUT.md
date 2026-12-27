@@ -601,6 +601,38 @@ The rich input is exported as `MarkdownStyledTextInput`, a `MarkdownInputCompone
 
 Styling options can be passed as props or through `MarkdownStyledTextContext`.
 
+### Editing tables as grids
+
+With `tableEditing="grid"`, rich mode edits tables as grids instead of styled source:
+
+```tsx
+<MarkdownEditor mode="wysiwyg" onChangeText={setValue} tableEditing="grid" value={value} />
+```
+
+`tableEditing` is `'source'` (the default, unchanged behaviour) or `'grid'`. With `'grid'` the rich input is `MarkdownIslandInput`, unless `richInputComponent` is given. The value stays the only state:
+
+- The value is split at its tables (the GFM tables markdown-it parses, outside blockquotes and lists). The prose between them is edited in `MarkdownStyledTextInput` inputs, each table in a `MarkdownTableEditor` grid. Every edit is written back into the whole value, and selections are reported in offsets of the whole value, so toolbar commands and Enter shortcuts work as before, inside a selected cell too.
+- A cell edit replaces only that cell's trimmed source range; a typed `|` is written as `\|`, a line break as a space. Adding or removing rows and columns and changing an alignment rewrite only the rows they change. The text outside the table is never touched. Each edit is checked with markdown-it; a row that would stop being a table row gets outer pipes.
+- Tap a cell to edit it; one cell at a time has a live input, the others show their markdown styled. Enter moves down and adds a row below the last one, also with text selected, which stays; Tab moves right (Shift+Tab moves left on the web; Tab after the last cell puts the caret at the start of the text after the table, Shift+Tab before the first cell at the end of the text before it). Pasting text with tabs or line breaks fills the cells to the right and below from the caret on, adding rows and columns as needed, like a spreadsheet paste: the text before the caret stays in the first cell, the text after it ends the last one. Only the pasted text is split; a tab already in a cell stays in it. The buttons below a grid add and remove rows and columns, cycle the selected column's alignment (none, left, center, right) and switch the table to source ("Edit as markdown").
+- A table is shown as a grid only while the caret is outside it and it is not part of the focused prose input. A table typed by hand therefore stays styled source until the caret leaves its input. "Edit as markdown" shows a grid as source again, with the caret in the selected cell.
+- The blank lines around a table are kept byte for byte but not shown in the prose inputs. Text typed into an empty input next to a table gets a blank line in front of the table, so it cannot join the table.
+- Without a table, `MarkdownIslandInput` renders exactly one `MarkdownStyledTextInput`.
+- `maxLength` limits the whole value, not each input: typed or pasted prose is cut to the room left, and a cell or table edit that does not fit is rejected.
+- The forwarded ref points to the focused input, a prose input or the live cell, and to the first prose input while none is focused, so `ref.current.blur()` and `isFocused()` reach the input that has the focus. `ref.current` therefore changes while the focus moves.
+- A selection set by a command inside a cell, such as the selected placeholder of Bold, is applied to the cell input.
+
+The table model is exported for other surfaces: `findTables(source, options)` returns the tables with their rows, trimmed cell ranges (`start`, `end`, `markdown`, and `content` as markdown-it renders it) and alignments; `setTableCell`, `pasteTableCells`, `addTableRow`, `removeTableRow`, `addTableColumn`, `removeTableColumn` and `setTableAlignment` return `{value, status}`, where `status` is `'ok'`, `'repaired'` (outer pipes were added to the edited rows) or `'failed'` (markdown-it does not see the intended table; the value is still returned). `MarkdownTableEditor` can also be used on its own (`value`, `tableIndex`, `onChangeText`, `editable`, `colorScheme`, `formatStyles`, `onExit`, `onEditAsMarkdown`, `onSelectionChange`, and `selection` in offsets of the whole value).
+
+Limitations of grid editing:
+
+- A selection cannot cross a table boundary: selecting or copying the whole message across a table needs plain-text mode.
+- React Native's multiline `TextInput` offers no reliable Backspace event at caret 0 on iOS (from reading its sources; not checked on a device), so there is no Backspace or arrow-key move from prose into a table. Moving between prose and grids uses visible controls: tap a cell or a prose input, Tab after the last cell, "Edit as markdown".
+- Tables inside blockquotes and lists stay styled source.
+- Each prose input is styled on its own text: a reference link whose definition sits in another prose input is not styled as a link (the value is not affected).
+- While grids are shown, `onContentSizeChange` is not reported, so `compactMaxHeight` does not follow their height.
+- Undo of a native input covers only that input's own typing; table edits are separate changes of the value.
+- Not yet validated on devices: whether moving the focus between cells and prose keeps the keyboard up without flicker, IME composition in cells, and paste behaviour of the native keyboards. The behaviour above is covered by Jest tests and by end-to-end checks on react-native-web.
+
 ### Spans for custom surfaces
 
 `buildMarkdownSpans(source, options)` returns the recognised structure as spans: `{type, start, contentStart, contentEnd, end, level?, ordered?, replacement?}` in UTF-16 offsets of the source. `[start, contentStart)` and `[contentEnd, end)` are markers and `[contentStart, contentEnd)` is the formatted content. Multi-line structures (emphasis across a soft break, code blocks, tables, setext headings, list items, blockquotes) are one span each; every `>` is a `quote-marker`; an `entity` span carries the rendered text in `replacement`; `table-extra-cell` marks cells the renderer drops. This is the contract for any other surface that draws markdown source, for example a native editor that hides the markers. `buildMarkdownEditorModel` gives the same information per line with ready-made styled runs, and `getActiveCommandsAt` the toolbar state at an offset.

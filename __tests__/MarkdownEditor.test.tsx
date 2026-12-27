@@ -2,7 +2,7 @@ import React from 'react';
 import {StyleSheet, Text, TextInput} from 'react-native';
 import renderer from 'react-test-renderer';
 
-import {EditorToolbar, MarkdownEditor, MarkdownStyledTextContext, MarkdownStyledTextInput} from '../src';
+import {EditorToolbar, findTables, MarkdownEditor, MarkdownIslandInput, MarkdownStyledTextContext, MarkdownStyledTextInput, MarkdownTableEditor, setTableCell} from '../src';
 import type {MarkdownEditorMode, MarkdownTextInputCommandPayload} from '../src';
 
 const findPressableByLabel = (
@@ -236,5 +236,131 @@ describe('MarkdownEditor', () => {
         const markers = tree!.root.findAll(node => node.type === Text && node.props.children === '++');
 
         expect(StyleSheet.flatten(markers[0]!.props.style)).toMatchObject({color: 'red'});
+    });
+    describe('tableEditing', () => {
+        const TABLE_VALUE = 'Intro\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nOutro';
+
+        test('keeps tables as styled source by default', () => {
+            const {tree} = renderEditor({mode: 'wysiwyg', value: TABLE_VALUE});
+
+            expect(tree.root.findAllByType(MarkdownIslandInput)).toHaveLength(0);
+            expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(0);
+        });
+
+        test('edits tables as grids with tableEditing="grid"', () => {
+            const {tree, onChangeText} = renderEditor({mode: 'wysiwyg', tableEditing: 'grid', value: TABLE_VALUE});
+
+            expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(1);
+            renderer.act(() => {
+                tree.root.find(node => node.props.accessibilityLabel === 'row 2, column 2' && typeof node.props.onPress === 'function').props.onPress();
+            });
+            renderer.act(() => {
+                tree.root.findByType(MarkdownTableEditor).findByType(TextInput).props.onChangeText('2|3');
+            });
+
+            expect(onChangeText).toHaveBeenLastCalledWith(setTableCell(TABLE_VALUE, findTables(TABLE_VALUE)[0]!, 1, 1, '2|3').value);
+        });
+
+        test('applies inline commands inside the active cell', async () => {
+            let value = TABLE_VALUE;
+            let tree: renderer.ReactTestRenderer | undefined;
+            const Parent = (): React.JSX.Element => {
+                const [current, setCurrent] = React.useState(value);
+
+                value = current;
+
+                return <MarkdownEditor mode="wysiwyg" onChangeText={setCurrent} tableEditing="grid" value={current} />;
+            };
+
+            renderer.act(() => {
+                tree = renderer.create(<Parent />);
+            });
+            renderer.act(() => {
+                tree!.root.find(node => node.props.accessibilityLabel === 'row 2, column 1' && typeof node.props.onPress === 'function').props.onPress();
+            });
+
+            const cell = tree!.root.findByType(MarkdownTableEditor).findByType(TextInput);
+
+            renderer.act(() => {
+                cell.props.onFocus({nativeEvent: {}});
+                cell.props.onSelectionChange({nativeEvent: {selection: {end: 1, start: 0}}});
+            });
+            await renderer.act(async () => {
+                await tree!.root.findByType(EditorToolbar).props.onCommand('bold');
+            });
+
+            expect(value).toBe(TABLE_VALUE.replace('| 1 |', '| **1** |'));
+            expect(tree!.root.findAllByType(MarkdownTableEditor)).toHaveLength(1);
+        });
+
+        /** A controlled editor in grid mode with a live cell: tap the cell, focus it and report a caret in it. */
+        const renderWithLiveCell = (initial: string, grid: number, label: string, caret: {end: number; start: number}): {tree: renderer.ReactTestRenderer; value: () => string} => {
+            let value = initial;
+            let tree: renderer.ReactTestRenderer | undefined;
+            const Parent = (): React.JSX.Element => {
+                const [current, setCurrent] = React.useState(initial);
+
+                value = current;
+
+                return <MarkdownEditor mode="wysiwyg" onChangeText={setCurrent} tableEditing="grid" value={current} />;
+            };
+
+            renderer.act(() => {
+                tree = renderer.create(<Parent />);
+            });
+            renderer.act(() => {
+                tree!.root.findAllByType(MarkdownTableEditor)[grid]!.find(node => node.props.accessibilityLabel === label && typeof node.props.onPress === 'function').props.onPress();
+            });
+
+            const cell = tree!.root.findAllByType(MarkdownTableEditor)[grid]!.findByType(TextInput);
+
+            renderer.act(() => {
+                cell.props.onFocus({nativeEvent: {}});
+                cell.props.onSelectionChange({nativeEvent: {selection: caret}});
+            });
+
+            return {tree: tree!, value: () => value};
+        };
+
+        test('a block command that removes the table of the live cell leaves the other grid alone', async () => {
+            const initial = 'Intro\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nMid\n\n| c | d |\n|---|---|\n| 3 | 4 |\n\nOutro';
+            const {tree, value} = renderWithLiveCell(initial, 0, 'row 1, column 2', {end: 1, start: 1});
+
+            await renderer.act(async () => {
+                await tree.root.findByType(EditorToolbar).props.onCommand('heading-one');
+            });
+
+            expect(value()).toBe(initial.replace('| a | b |', '# | a | b |'));
+
+            const grids = tree.root.findAllByType(MarkdownTableEditor);
+
+            expect(grids).toHaveLength(1);
+            expect(grids[0]!.findAllByType(TextInput)).toHaveLength(0);
+            expect(findTables(value())[0]!.rows.map(row => row.cells.map(cell => cell.content))).toEqual([
+                ['c', 'd'],
+                ['3', '4'],
+            ]);
+        });
+
+        test('a command selects its placeholder inside the live cell', async () => {
+            const {tree, value} = renderWithLiveCell(TABLE_VALUE, 0, 'row 2, column 1', {end: 1, start: 1});
+
+            await renderer.act(async () => {
+                await tree.root.findByType(EditorToolbar).props.onCommand('bold');
+            });
+
+            const cell = tree.root.findByType(MarkdownTableEditor).findByType(TextInput);
+
+            expect(value()).toBe(TABLE_VALUE.replace('| 1 |', '| 1**text** |'));
+            expect(cell.props.value).toBe('1**text**');
+            expect(cell.props.selection).toEqual({end: 7, start: 3});
+        });
+
+        test('richInputComponent takes precedence over tableEditing', () => {
+            const {tree} = renderEditor({mode: 'wysiwyg', richInputComponent: MarkdownStyledTextInput, tableEditing: 'grid', value: TABLE_VALUE});
+
+            expect(tree.root.findAllByType(MarkdownIslandInput)).toHaveLength(0);
+            expect(tree.root.findAllByType(MarkdownStyledTextInput)).toHaveLength(1);
+        });
     });
 });

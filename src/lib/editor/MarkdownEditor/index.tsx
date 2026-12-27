@@ -5,6 +5,7 @@ import EditorToolbar from '../EditorToolbar';
 import {applyToolbarAction} from '../commands/formatMarkdown';
 import {executeCommand} from '../commands/executeCommand';
 import {DEFAULT_EXPANDED_TOOLBAR_ITEMS} from '../defaultToolbarItems';
+import MarkdownIslandInput from '../MarkdownIslandInput';
 import MarkdownStyledTextInput, {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
 import MarkdownTextInput from '../MarkdownTextInput';
 import styles from './style';
@@ -23,9 +24,11 @@ const MODE_ORDER: readonly MarkdownEditorMode[] = ['plaintext', 'wysiwyg'];
  * Markdown editor with a toolbar and two modes on the same markdown value:
  * `plaintext` shows the raw source, `wysiwyg` shows it styled in place
  * (`MarkdownStyledTextInput`, or `richInputComponent`). Both modes edit the
- * same text, so the selection, shortcuts and commands are shared.
+ * same text, so the selection, shortcuts and commands are shared. With
+ * `tableEditing="grid"` rich mode edits tables as grids (`MarkdownIslandInput`).
  */
-const MarkdownEditor = React.forwardRef<TextInput, MarkdownEditorProps>(function MarkdownEditor({colorScheme, containerStyle, editorStyle, enableShortcuts = true, formatStyles, markdownit, mode: controlledMode, onChangeText, onModeChange, resolveCommandPayload, richInputComponent = MarkdownStyledTextInput, showModeToggle = true, textStyle, toolbarItems = DEFAULT_EXPANDED_TOOLBAR_ITEMS, underline, value, ...textInputProps}, ref) {
+const MarkdownEditor = React.forwardRef<TextInput, MarkdownEditorProps>(function MarkdownEditor({colorScheme, containerStyle, editorStyle, enableShortcuts = true, formatStyles, markdownit, mode: controlledMode, onChangeText, onModeChange, resolveCommandPayload, richInputComponent, showModeToggle = true, tableEditing = 'source', textStyle, toolbarItems = DEFAULT_EXPANDED_TOOLBAR_ITEMS, underline, value, ...textInputProps}, ref) {
+    const richInput = richInputComponent ?? (tableEditing === 'grid' ? MarkdownIslandInput : MarkdownStyledTextInput);
     const [internalMode, setInternalMode] = useState<MarkdownEditorMode>('plaintext');
     const mode = controlledMode ?? internalMode;
     const [selection, setSelection] = useState<MarkdownSelection>(() => normalizeSelection(value, undefined));
@@ -127,7 +130,7 @@ const MarkdownEditor = React.forwardRef<TextInput, MarkdownEditorProps>(function
             ) : null}
             <EditorToolbar activeCommands={activeCommands} disabled={disabled} items={toolbarItems} onAction={applyAction} onCommand={applyCommand} />
             <MarkdownStyledTextContext.Provider value={styleOptions}>
-                <MarkdownTextInput {...textInputProps} {...(mode === 'wysiwyg' ? {inputComponent: richInputComponent} : {})} enableShortcuts={false} onChangeText={handleChangeText} onSelectionChange={handleSelectionChange} ref={ref} selection={normalizedSelection} style={[styles.surface, styleOptions.colorScheme === 'dark' ? styles.surfaceDark : null, editorStyle, textStyle]} toolbarItems={[]} value={value} />
+                <MarkdownTextInput {...textInputProps} {...(mode === 'wysiwyg' ? {inputComponent: richInput} : {})} enableShortcuts={false} onChangeText={handleChangeText} onSelectionChange={handleSelectionChange} ref={ref} selection={normalizedSelection} style={[styles.surface, styleOptions.colorScheme === 'dark' ? styles.surfaceDark : null, editorStyle, textStyle]} toolbarItems={[]} value={value} />
             </MarkdownStyledTextContext.Provider>
         </View>
     );
