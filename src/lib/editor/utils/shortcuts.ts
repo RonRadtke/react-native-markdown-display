@@ -48,7 +48,7 @@ export const applyMarkdownShortcut = (context: ShortcutContext): MarkdownCommand
     const fence = findFenceAt(previousValue.slice(0, cursor), cursor);
 
     if (fence && cursor >= fence.content.start && cursor <= fence.content.end) {
-        const fenceQuote = fence.quoteDepth > 0 ? new RegExp(`^(?: {0,3}>[ \\t]?){${fence.quoteDepth}}`).exec(line)?.[0] : undefined;
+        const fenceQuote = fence.quoteDepth > 0 ? new RegExp(`^(?:[ \\t]*>[ \\t]?){${fence.quoteDepth}}`).exec(line)?.[0] : undefined;
 
         return fenceQuote === undefined ? null : continueLine(context.nextValue, cursor, `${fenceQuote.trimEnd()} `);
     }
