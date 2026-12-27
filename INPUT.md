@@ -506,7 +506,7 @@ Bold, italic, strikethrough, underline and inline code work the same in `Markdow
 - The buttons do not know the bare URLs that a parser with `linkify: true` turns into links. A format given to such a URL, or to a part of it, can end up in the link.
 - Text that would turn into a block marker without its format gets a backslash: `**1. Title**` becomes `1\. Title`.
 
-Without selected text, the button removes the format around the caret or inserts a placeholder.
+Without selected text, the button removes the format around the caret or inserts a placeholder. In front of a table with outer pipes, behind its last row or on the empty line directly below it, the placeholder goes onto a line of its own with a blank line between, because the table would take it in otherwise; links and wrap actions do the same. In a last row that still has fewer cells than the header it starts the next cell. In a quote only the end of the table is recognised.
 
 ## `MarkdownTextInput` Props
 
@@ -656,6 +656,9 @@ Limitations of grid editing:
 - React Native's multiline `TextInput` offers no reliable Backspace event at caret 0 on iOS (from reading its sources; not checked on a device), so there is no Backspace or arrow-key move from prose into a table. Moving between prose and grids uses visible controls: tap a cell or a prose input, Tab after the last cell, "Edit as markdown".
 - On Android the Tab key of a hardware keyboard leaves the cell instead of moving to the next one: the system moves the focus itself (seen on an emulator).
 - Tables inside blockquotes and lists stay styled source.
+- The quote button in an empty input directly beside a table quotes the table, which then becomes styled source; pressing it again brings the table back.
+- Text the parent has not taken over after a tenth of a second counts as refused. When that leaves the caret behind the end of its input, it goes to that end; inside the text it stays where the refused text would have put it.
+- Without outer pipes, the edge of a table is also the edge of its first or last cell: a format button in the empty input directly above or below such a grid writes into that cell. Typing a character first avoids it. The table button and edits in a grid write outer pipes.
 - Each prose input is styled on its own text: a reference link whose definition sits in another prose input is not styled as a link (the value is not affected).
 - While grids are shown, `onContentSizeChange` is not reported, so `compactMaxHeight` does not follow their height.
 - Undo of a native input covers only that input's own typing; table edits are separate changes of the value.

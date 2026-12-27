@@ -134,8 +134,10 @@ const fit = (value: string, passage: Passage, index: number, selection: Markdown
     const isOpen = (span: MarkdownSpan): boolean => isContainer(span) || span.type === format;
     let end = Math.min(selection.end, passage.end);
     let start = Math.max(selection.start, passage.start);
+    // An edge takes up to four steps past a span: into it, over the spaces in it, out of it and over the spaces behind it. The limit keeps marks that overlap from moving it back and forth forever.
+    const limit = 4 * (spans.length + quoteMarkers.length + 1);
 
-    for (let last = -1; last !== start && start < end; ) {
+    for (let last = -1, moves = 0; last !== start && start < end && moves < limit; moves += 1) {
         last = start;
         const span = spans.find(other => (other.start < start || (other.start === start && other.type === format)) && start < other.end && (start < other.contentStart || start >= other.contentEnd || !isOpen(other)));
         const quoteMarker = quoteMarkers.find(other => other.start <= start && start < other.end);
@@ -147,7 +149,7 @@ const fit = (value: string, passage: Passage, index: number, selection: Markdown
         }
     }
 
-    for (let last = -1; last !== end && start < end; ) {
+    for (let last = -1, moves = 0; last !== end && start < end && moves < limit; moves += 1) {
         last = end;
         const span = spans.find(other => other.start < end && (end < other.end || (end === other.end && other.type === format)) && (end <= other.contentStart || end > other.contentEnd || !isOpen(other)));
         const quoteMarker = quoteMarkers.find(other => other.start < end && end <= other.end);

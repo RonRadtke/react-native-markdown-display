@@ -1146,7 +1146,10 @@ const mapSpans = (spans: readonly MarkdownSpan[], source: InlineSource, out: Mar
     const startAt = (index: number): number => (index < length ? source.map[index]! : endAt(index));
 
     for (const span of spans) {
-        out.push({...span, contentEnd: endAt(span.contentEnd), contentStart: span.contentStart < span.contentEnd ? startAt(span.contentStart) : endAt(span.contentStart), end: endAt(span.end), start: startAt(span.start)});
+        // The content starts right behind the marker, also in front of an escaped pipe, whose backslash the source lost; behind a line break it starts after the prefix of that line.
+        const startsBehindMarker = span.contentStart > span.start && source.src[span.contentStart - 1] !== '\n';
+
+        out.push({...span, contentEnd: endAt(span.contentEnd), contentStart: startsBehindMarker || span.contentStart === span.contentEnd ? endAt(span.contentStart) : startAt(span.contentStart), end: endAt(span.end), start: startAt(span.start)});
     }
 };
 
@@ -1434,7 +1437,8 @@ const parseTable = (columns: number, lines: readonly BlockLine[], context: Block
             }
 
             const source: InlineSource = {map: cell.map.map(position => line.offset + position), src: cell.src};
-            const cellStart = source.map[0]!;
+            // A cell that starts with an escaped pipe starts at its backslash.
+            const cellStart = source.map[0]! - (row.escapes.includes(cell.map[0]! - 1) ? 1 : 0);
             const cellEnd = source.map[source.map.length - 1]! + 1;
 
             if (column >= columns) {

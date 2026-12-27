@@ -390,6 +390,24 @@ describe('MarkdownEditor', () => {
         });
     });
 
+    test.each(['grid', 'source'] as const)('autoFocus counts until an input had the focus, tables as %s', tableEditing => {
+        const create = (mode: MarkdownEditorMode): React.JSX.Element => <MarkdownEditor autoFocus mode={mode} onChangeText={() => undefined} tableEditing={tableEditing} value="hello" />;
+        let tree: renderer.ReactTestRenderer | undefined;
+        const input = (): renderer.ReactTestInstance => tree!.root.findByType(TextInput);
+
+        renderer.act(() => {
+            tree = renderer.create(create('plaintext'));
+        });
+        // A stored mode arrives before the input has the focus.
+        renderer.act(() => tree!.update(create('wysiwyg')));
+        expect(input().props.autoFocus).toBe(true);
+
+        renderer.act(() => input().props.onFocus({nativeEvent: {}}));
+        renderer.act(() => input().props.onBlur({nativeEvent: {}}));
+        renderer.act(() => tree!.update(create('plaintext')));
+        expect(input().props.autoFocus).toBe(false);
+    });
+
     test('reports native caret moves', () => {
         const onSelectionChange = jest.fn();
         let tree: renderer.ReactTestRenderer | undefined;

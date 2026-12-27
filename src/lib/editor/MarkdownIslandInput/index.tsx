@@ -6,6 +6,7 @@ import MarkdownTableEditor, {type MarkdownTableCellInputProps, MarkdownTableIsla
 import styles from './style';
 import {buildMarkdownEditorModel, type MarkdownSpanOptions} from '../utils/markdownSpans';
 import {findTables, type MarkdownTable} from '../utils/tableModel';
+import {useCommittedValue} from '../utils/useCommittedValue';
 import {hasFocus, refocus, toSelectionEvent} from '../utils/useRefocus';
 
 import type {MarkdownInputInstance, MarkdownRefComponent, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextInputProps, MarkdownTableExitDirection} from '../types';
@@ -204,6 +205,8 @@ const proseSegment = (value: string, start: number, end: number, key: string, fo
     return {end, inner: value.slice(innerStart, end - trail.length), innerStart, key, kind: 'prose', lead, start, trail};
 };
 
+const moveSegment = <T extends Segment>(segment: T, by: number): T => ({...segment, end: segment.end + by, start: segment.start + by, ...(segment.kind === 'prose' ? {innerStart: segment.innerStart + by} : {offset: segment.offset + by})});
+
 /** Splits the value at its islands. The focused input keeps its range and key; text left between it and the next table is shown in an input of its own. */
 const splitValue = (value: string, islands: readonly IslandSegment[], focused: FocusedProse | null): Segment[] => {
     const segments: Segment[] = [];
@@ -251,6 +254,9 @@ const splitValue = (value: string, islands: readonly IslandSegment[], focused: F
  * counts only while no input is focused: a focused prose input has it, and a cell may not have reported its own yet.
  */
 const pickIslands = ({islands}: TableIds, activeTable: number | null, focused: FocusedProse | null, selection: MarkdownSelection): IslandSegment[] => islands.filter(({end, id, start, table}) => (activeTable === id || table.rows.length * table.alignments.length <= MAX_GRID_CELLS) && (focused !== null || activeTable !== null || selection.end <= start || selection.start >= end));
+
+/** The focused text input if the caret lies outside of it. */
+const findStrayInput = ({activeTable, focused, segments, selection}: EditorView): ProseSegment | undefined => (activeTable === null && focused !== null ? segments.find((segment): segment is ProseSegment => segment.kind === 'prose' && segment.key === focused.key && (selection.start < segment.innerStart || selection.start > segment.innerStart + segment.inner.length)) : undefined);
 
 /** Works out what the editor will show for a state React has not rendered yet. */
 const refresh = ({activeTable, focused: changed, identity: ids, selection, value}: EditorView, options: MarkdownSpanOptions): EditorView => {
@@ -306,6 +312,8 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
     const [pendingCaret, setPendingCaret] = useState<number | null>(null);
     const inputs = useRef(new Map<string, MarkdownInputInstance>());
     const focusedKey = useRef<string | null>(null);
+    /** The prose input that has the focus, also while it is mounted anew after a refused text. */
+    const enteredKey = useRef<string | null>(null);
     const caretKey = useRef(FIRST_KEY);
     const pointed = useRef<MarkdownInputInstance | null>(null);
     const detachRef = useRef<(() => void) | null>(null);
@@ -426,7 +434,20 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
     };
 
     /** A segment as it is after the last event. */
-    const follow = <T extends Segment>(segment: T): T => now().segments.find((candidate): candidate is T => candidate.key === segment.key && candidate.kind === segment.kind) ?? segment;
+    const follow = <T extends Segment>(segment: T): T => {
+        const {segments: parts, value: current} = now();
+        const found = parts.find((candidate): candidate is T => candidate.key === segment.key && candidate.kind === segment.kind);
+
+        if (found) {
+            return found;
+        }
+
+        // An earlier event made it a part of another text, such as code: its own text is still there, behind what was typed before it.
+        const moved = current.length - value.length;
+        const isMoved = value.slice(segment.start, segment.end) !== current.slice(segment.start, segment.end) && value.slice(segment.start, segment.end) === current.slice(segment.start + moved, segment.end + moved);
+
+        return isMoved ? moveSegment(segment, moved) : segment;
+    };
 
     /** An offset in the text a grid edits as one of the whole value. */
     const wholeOffset = (segment: IslandSegment, offset: number): number => follow(segment).start + segment.offset + offset - segment.start;
@@ -444,6 +465,38 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
         reportSelection(event, next, null);
     };
 
+    /** Keeps the text of an input in it while it has the focus. */
+    const hold = (segment: ProseSegment): void => {
+        const {end, key, lead, start, trail} = follow(segment);
+        const {value: current} = now();
+
+        update({focused: {head: start, key, lead, split, tail: current.length - end, trail, value: current}});
+    };
+
+    /** Splits the text anew unless another input has the focus by then. */
+    const release = ({key}: ProseSegment): void => {
+        if (latest.current.focused?.key === key) {
+            update({focused: null});
+        }
+    };
+
+    const releaseLater = (segment: ProseSegment): void => {
+        cancelResplit();
+        resplit.current = setTimeout(() => release(segment), RESPLIT_DELAY);
+    };
+
+    const handleProseSelection = (segment: ProseSegment, event: MarkdownSelectionChangeEvent, next: MarkdownSelection): void => {
+        const {focused: owner, identity: ids, islands: grids} = now();
+
+        // Android reports the caret of a tap before the focus. The table the caret leaves would become a grid at once, and the tapped input would go.
+        if (owner === null && pickIslands(ids, null, null, next).length !== grids.length) {
+            hold(segment);
+            releaseLater(segment);
+        }
+
+        reportProse(event, next);
+    };
+
     /** Whether these islands are tables of the whole value: an open code fence in the focused input takes the ones after it once that input is left. */
     const areTables = (candidates: readonly IslandSegment[]): boolean => {
         const tables = candidates.length > 0 ? findTables(latest.current.value, options) : [];
@@ -452,15 +505,15 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
     };
 
     const handleProseFocus = (segment: ProseSegment, event: Parameters<NonNullable<typeof onFocus>>[0]): void => {
-        const {end, inner, innerStart, key, lead, start, trail} = follow(segment);
-        const {selection: known, value: current} = now();
-        // An input mounted anew after a rejected text gets the focus back and keeps its caret (see `MarkdownStyledTextInput`).
-        const isEntered = focusedKey.current !== key;
+        const {inner, innerStart, key} = follow(segment);
+        const {selection: known} = now();
+        const isEntered = enteredKey.current !== key;
 
         cancelResplit();
+        enteredKey.current = key;
         focusedKey.current = key;
         repoint();
-        update({focused: {head: start, key, lead, split, tail: current.length - end, trail, value: current}});
+        hold(segment);
         onFocus?.(event);
 
         const contains = (offset: number): boolean => offset >= innerStart && offset <= innerStart + inner.length;
@@ -477,18 +530,16 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
 
     const handleProseBlur = (segment: ProseSegment, event: Parameters<NonNullable<typeof onBlur>>[0]): void => {
         const {islands: grids, segments: parts} = now();
-        const release = (): void => {
-            if (latest.current.focused?.key === segment.key) {
-                update({focused: null});
-            }
-        };
+
+        if (enteredKey.current === segment.key) {
+            enteredKey.current = null;
+        }
 
         // Splitting anew leaves the other inputs alone if every island is still a table and no input lies directly beside another one.
         if (parts.length === grids.length * 2 + 1 && areTables(grids)) {
-            release();
+            release(segment);
         } else {
-            cancelResplit();
-            resplit.current = setTimeout(release, RESPLIT_DELAY);
+            releaseLater(segment);
         }
 
         // The input the caret waits for was left; the blur of another one is the focus on its way there.
@@ -513,11 +564,33 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
         }
     });
 
+    const isStray = pendingCaret === null && findStrayInput(view) !== undefined;
+    const returnCaret = useCommittedValue((): void => {
+        const input = findStrayInput(now());
+
+        if (input && enteredKey.current === input.key && caretEvent.current) {
+            const end = input.innerStart + input.inner.length;
+
+            reportProse(caretEvent.current, {end, start: end});
+        }
+    });
+
+    // The value does not hold the text the input reported its caret for, as after a refused character: the caret goes to the end of the input. A parent that takes the text over a moment later comes first.
+    useEffect(() => {
+        if (!isStray) {
+            return undefined;
+        }
+
+        const timer = setTimeout(() => returnCaret.current?.(), RESPLIT_DELAY);
+
+        return () => clearTimeout(timer);
+    }, [isStray, returnCaret, value]);
+
     if (!split) {
         const plainSelection: MarkdownSelection = pendingCaret === null ? selection : {end: pendingCaret, start: pendingCaret};
         const plain: ProseSegment = proseSegment(value, 0, value.length, FIRST_KEY, null);
 
-        return <MarkdownStyledTextInput {...inputProps} autoFocus={firstAutoFocus} colorScheme={colorScheme} editable={editable} formatStyles={formatStyles} markdownit={markdownit} maxLength={maxLength} onBlur={event => handleProseBlur(plain, event)} onChangeText={onChangeText} onContentSizeChange={onContentSizeChange} onFocus={event => handleProseFocus(plain, event)} onSelectionChange={event => reportProse(event, event.nativeEvent.selection)} placeholder={placeholder} ref={proseRefs.get(FIRST_KEY)} selection={plainSelection} style={style} underline={underline} value={value} />;
+        return <MarkdownStyledTextInput {...inputProps} autoFocus={firstAutoFocus} colorScheme={colorScheme} editable={editable} formatStyles={formatStyles} markdownit={markdownit} maxLength={maxLength} onBlur={event => handleProseBlur(plain, event)} onChangeText={onChangeText} onContentSizeChange={onContentSizeChange} onFocus={event => handleProseFocus(plain, event)} onSelectionChange={event => handleProseSelection(plain, event, event.nativeEvent.selection)} placeholder={placeholder} ref={proseRefs.get(FIRST_KEY)} selection={plainSelection} style={style} underline={underline} value={value} />;
     }
 
     const eol = /\r\n|\r|\n/.exec(value)?.[0] ?? '\n';
@@ -706,7 +779,7 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
                                     const {end, start} = event.nativeEvent.selection;
                                     const whole = (offset: number): number => Math.min(innerStart + Math.max(offset, 0), last);
 
-                                    reportProse(event, {end: whole(end), start: whole(start)});
+                                    handleProseSelection(segment, event, {end: whole(end), start: whole(start)});
                                 }}
                                 placeholder={segments.length === 1 ? placeholder : undefined}
                                 ref={proseRefs.get(segment.key)}

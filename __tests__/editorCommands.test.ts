@@ -485,6 +485,31 @@ describe('commands next to a table', () => {
         expect(run('| a |\n|---|\n| b¦ |\n| c |\n\nend', insertTable).replace(/[[\]]/g, '')).toBe(`| a |\n|---|\n| b |\n| c |\n\n${table}\n\nend`);
     });
 
+    test.each([
+        ['in front of the first pipe', `¦${table}`, `**[text]**\n\n${table}`],
+        ['behind the last pipe', `${table}¦`, `${table}\n\n**[text]**`],
+        ['directly below the table', `${table}\n¦`, `${table}\n\n**[text]**`],
+        ['between two tables', `${table}\n¦\n${table}`, `${table}\n\n**[text]**\n\n${table}`],
+        ['on a line of its own', `${table}\n\n¦`, `${table}\n\n**[text]**`],
+        ['in a cell', '| a¦ |\n|---|', '| a**[text]** |\n|---|'],
+        ['behind a table without an outer pipe', 'a | b\n--|--\nc | d¦', 'a | b\n--|--\nc | d**[text]**'],
+        ['behind an escaped pipe', 'a | b\n--|--\nc | d\\|¦', 'a | b\n--|--\nc | d\\|**[text]**'],
+        ['in the next cell of a row typed by hand', '| A | B |\n|---|---|\n| C | ¦', '| A | B |\n|---|---|\n| C | **[text]**'],
+        ['in the first cell of a row typed by hand', '| A | B |\n|---|---|\n| ¦\n\nend', '| A | B |\n|---|---|\n| **[text]**\n\nend'],
+        ['in the next cell without outer pipes', 'A | B\n---|---\nC | ¦', 'A | B\n---|---\nC | **[text]**'],
+        ['in the next cell of a table in a quote', '> | A | B |\n> |---|---|\n> | C | ¦', '> | A | B |\n> |---|---|\n> | C | **[text]**'],
+        ['behind a header without rows', '| A | B |\n|---|---|¦', '| A | B |\n|---|---|\n\n**[text]**'],
+        ['in front of spaces behind the last pipe', `${table}¦ `, `${table} \n\n**[text]**`],
+        ['in front of an indented table', '  ¦| a |\n  |---|', '**[text]**\n\n  | a |\n  |---|'],
+    ])('a format without a selection keeps the table: %s', (_name, marked, expected) => {
+        expect(run(marked, (value, selection) => applyInlineFormat(value, selection, 'bold'))).toBe(expected);
+    });
+
+    test('a link and a wrap action do not become a part of the table either', () => {
+        expect(run(`${table}¦`, applyLinkFormat)).toMatch(/\| Value \|\n\n\[link\]\(\[https:\/\/.*\]\)$/);
+        expect(run(`¦${table}`, (value, selection) => applyToolbarWrapAction(value, selection, {placeholder: 'x', prefix: '<', suffix: '>', type: 'wrap'}))).toBe(`<[x]>\n\n${table}`);
+    });
+
     test('a code block goes below the row with the caret', () => {
         expect(block('| a¦ |\n|---|\n| b |', 'code-block')).toBe('| a |\n|---|\n| b |\n```\n[\n]\n```');
     });

@@ -1,4 +1,5 @@
 import {Platform} from 'react-native';
+import renderer from 'react-test-renderer';
 
 import {createDevice} from './helpers/nativeDevice';
 
@@ -490,6 +491,136 @@ describe('a command goes to where the caret is', () => {
         await other.press('Edit table as markdown');
         await other.press('Bold');
         expect(other.value()).toBe(value.replace('C', '**text**C'));
+    });
+});
+
+describe.each(Platform.OS === 'ios' ? (['before the focus'] as const) : (['before the focus', 'after the focus'] as const))('a text input that gets the focus again, its caret reported %s,', caretEvent => {
+    const value = `Intro\n\n${TABLE}\n\nAfter`;
+    const rejectHash = (next: string, previous: string): string => (next.includes('#') ? previous : next);
+    const wait = (): void => {
+        renderer.act(() => {
+            jest.advanceTimersByTime(150);
+        });
+    };
+
+    beforeEach(() => {
+        jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    test('takes the command after a table was typed below its text and the keyboard was closed', async () => {
+        const device = createDevice('', {caretEvent, isSplit: true, tableEditing: 'grid'});
+
+        device.tap('');
+        device.type(value);
+        device.blur();
+        wait();
+        device.tap('Intro');
+        await device.press('Bold');
+
+        expect(device.value()).toBe(value.replace('Intro', 'Intro**text**'));
+    });
+
+    test.each([
+        ['the parent', {transform: rejectHash}],
+        ['maxLength', {maxLength: value.length}],
+    ])('takes the command at the end of its text after %s refused a character', async (_name, options) => {
+        const device = createDevice(value, {...options, caretEvent, isSplit: true, tableEditing: 'grid'});
+
+        device.tap('Intro');
+        device.type('#');
+        wait();
+        expect(device.lastReported()).toEqual({end: 5, start: 5});
+
+        await device.press('Bold');
+        expect(device.value()).toBe(value.replace('Intro', 'Intro**text**'));
+    });
+
+    test('writes a command above a table after an empty input refused a character', async () => {
+        const device = createDevice(TABLE, {caretEvent, isSplit: true, tableEditing: 'grid', transform: rejectHash});
+
+        device.tap('');
+        device.type('#');
+        wait();
+        await device.press('Bold');
+
+        expect([`**text**\n\n${TABLE}`, `${TABLE}\n\n**text**`]).toContain(device.value());
+    });
+
+    test('keeps the focus of the first tap beside a table shown as markdown', async () => {
+        for (const isSplit of [true, false]) {
+            const device = createDevice(value, {caretEvent, isSplit, tableEditing: 'grid'});
+
+            await device.press('Edit table as markdown');
+            device.blur();
+            wait();
+            device.tap(device.texts()[0]!, 2);
+            wait();
+
+            // The input keeps the whole text until it loses the focus.
+            expect(device.show()).toMatch(/^In\[\]tro/);
+            device.type('X');
+            expect(device.value()).toBe(value.replace('Intro', 'InXtro'));
+        }
+    });
+
+    test('takes the command at the end of its text while the screen renders all the time', async () => {
+        const device = createDevice(value, {caretEvent, isSplit: true, tableEditing: 'grid', transform: rejectHash});
+
+        device.tap('Intro');
+        device.type('#');
+
+        for (let index = 0; index < 10; index += 1) {
+            renderer.act(() => {
+                jest.advanceTimersByTime(50);
+            });
+            device.update({accessibilityLabel: `Render ${index}`});
+        }
+
+        await device.press('Bold');
+        expect(device.value()).toBe(value.replace('Intro', 'Intro**text**'));
+    });
+
+    test.each([
+        ['the parent takes over a part of', {transform: (next: string) => next.replace(/#+/, '')}, '######ab', 'Introab'],
+        ['maxLength cuts', {maxLength: value.length + 2}, 'abcdefgh', 'Introab'],
+    ])('takes the command at the end of its text after %s a pasted text', async (_name, options, pasted, expected) => {
+        const device = createDevice(value, {...options, caretEvent, isSplit: true, tableEditing: 'grid'});
+
+        device.tap('Intro');
+        device.paste(pasted);
+        wait();
+        await device.press('Bold');
+
+        expect(device.value()).toBe(value.replace('Intro', `${expected}**text**`));
+    });
+
+    test('takes the command after the parent put text in front', async () => {
+        const device = createDevice(value, {caretEvent, isSplit: true, tableEditing: 'grid', transform: next => (next.startsWith('Hello') ? next : `Hello\n\n${next}`)});
+
+        device.tap('After');
+        device.type('X');
+        wait();
+        await device.press('Bold');
+
+        expect(device.value()).toBe(`Hello\n\n${value.replace('After', 'AfterX**text**')}`);
+    });
+
+    test('keeps its caret through another mode with autoFocus', () => {
+        const device = createDevice(value, {autoFocus: true, caretEvent, isSplit: true, tableEditing: 'grid'});
+
+        device.tap('After', 2);
+        wait();
+        device.switchMode('plaintext');
+        wait();
+        device.switchMode('wysiwyg');
+        wait();
+        device.type('Z');
+
+        expect(device.value()).toBe(value.replace('After', 'AfZter'));
     });
 });
 

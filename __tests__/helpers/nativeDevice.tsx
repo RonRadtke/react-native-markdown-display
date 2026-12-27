@@ -122,6 +122,8 @@ export interface Device {
     isStyled: () => boolean;
     /** What the parent of the editor was told about the caret last. */
     lastReported: () => MarkdownSelection | null;
+    /** Inserts a text in one step. */
+    paste: (text: string) => void;
     press: (label: string) => Promise<void>;
     select: (start: number, end?: number) => void;
     /** The text of the focused input with its native selection in brackets. */
@@ -458,6 +460,20 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
 
     settle();
 
+    const insert = (text: string): void => {
+        const input = focused!;
+        const view = focusedView();
+        const caret = view.start + text.length;
+
+        view.text = view.text.slice(0, view.start) + text + view.text.slice(view.end);
+        view.start = caret;
+        view.end = caret;
+        view.told = {end: caret, start: caret};
+        view.count += 1;
+        events.push({count: view.count, input, kind: 'change', text: view.text}, {input, kind: 'select', selection: {end: caret, start: caret}});
+        settle();
+    };
+
     return {
         batch: actions => {
             isHeld = true;
@@ -472,6 +488,7 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
         },
         isStyled: () => focusedView().styled,
         lastReported: () => reported,
+        paste: insert,
         press: async label => {
             if (isHeld) {
                 events.push({kind: 'press', label});
@@ -514,17 +531,7 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
         tree: tree!,
         type: text => {
             for (const character of text) {
-                const input = focused!;
-                const view = focusedView();
-                const caret = view.start + character.length;
-
-                view.text = view.text.slice(0, view.start) + character + view.text.slice(view.end);
-                view.start = caret;
-                view.end = caret;
-                view.told = {end: caret, start: caret};
-                view.count += 1;
-                events.push({count: view.count, input, kind: 'change', text: view.text}, {input, kind: 'select', selection: {end: caret, start: caret}});
-                settle();
+                insert(character);
             }
         },
         update: props => {

@@ -75,7 +75,12 @@ const typeInto = (tree: renderer.ReactTestRenderer, instance: object, text: stri
 const setValue = (tree: renderer.ReactTestRenderer, value: string): void => act(() => tree.root.findByType(MarkdownIslandInput).props.onChangeText(value));
 
 beforeEach(() => {
+    jest.useFakeTimers();
     (TextInput.prototype.focus as jest.Mock).mockClear();
+});
+
+afterEach(() => {
+    jest.useRealTimers();
 });
 
 describe('MarkdownIslandInput', () => {

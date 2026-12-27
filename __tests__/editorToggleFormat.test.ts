@@ -2,6 +2,7 @@ import MarkdownIt from 'markdown-it';
 
 import {executeCommand, type MarkdownInlineFormat, type MarkdownSpanOptions} from '../src';
 import {getInlineFormats, toggleInlineFormat} from '../src/lib/editor/commands/toggleInlineFormat';
+import {findTables} from '../src/lib/editor/utils/tableModel';
 
 /** Reads `⟦...⟧` as the selection and writes the result the same way. */
 const toggle = (marked: string, format: MarkdownInlineFormat, options?: MarkdownSpanOptions): string | null => {
@@ -111,6 +112,7 @@ describe('toggleInlineFormat', () => {
         ['⟦import exports.* bits⟧', 'bold', '__⟦import exports.* bits⟧__'],
         ['⟦a ` b⟧', 'inline-code', '``⟦a ` b⟧``'],
         ['__one ⟦two⟧__', 'bold', '__one__ ⟦two⟧'],
+        ['⟦` ` ` ` x⟧', 'inline-code', '` ` ` ` `⟦x⟧`'],
     ])('writes markers only where they are read as such: %j, %s', (marked, format, expected) => {
         expect(toggle(marked, format)).toBe(expected);
     });
@@ -143,6 +145,34 @@ describe('toggleInlineFormat', () => {
         expect(toggle('⟦| a |\n| - |⟧', 'bold')).toBe('| **⟦a⟧** |\n| - |');
         expect(toggle('⟦| a |\n| - |⟧', 'bold', {markdownit})).toBe('**⟦| a |\n| - |⟧**');
         expect(executeCommand('| a |\n| - |', {end: 11, start: 0}, {command: 'bold'}, {markdownit}).value).toBe('**| a |\n| - |**');
+    });
+
+    // The row loses the backslash of an escaped pipe before its cells are parsed.
+    test.each<[string, MarkdownInlineFormat, string]>([
+        ['| P ⟦\\| q⟧ | D |\n| --- | --- |', 'bold', '| P **⟦\\| q⟧** | D |\n| --- | --- |'],
+        ['| P **⟦\\| q⟧** | D |\n| --- | --- |', 'bold', '| P ⟦\\| q⟧ | D |\n| --- | --- |'],
+        ['| P **⟦⟧\\| q** | D |\n| --- | --- |', 'bold', '| P ⟦⟧\\| q | D |\n| --- | --- |'],
+        ['| **\\| q⟦r⟧** | D |\n| --- | --- |', 'bold', '| **\\| q**⟦r⟧ | D |\n| --- | --- |'],
+        ['| ⟦\\| q⟧ | D |\n| --- | --- |', 'italic', '| _⟦\\| q⟧_ | D |\n| --- | --- |'],
+    ])('keeps an escaped pipe at the start of a format: %j, %s', (marked, format, expected) => {
+        expect(toggle(marked, format)).toBe(expected);
+    });
+
+    test('every selection in cells with escaped pipes keeps the text and the cells', () => {
+        const withoutMarkers = (value: string): string => value.replace(/[*_~`]/g, '');
+
+        for (const cell of ['P **\\| q**', '**\\|**', '\\| q', '~~\\|~~**\\|**', '**a\\|**\\|']) {
+            const value = `| ${cell} | D |\n| --- | --- |`;
+
+            for (let start = 0; start < value.indexOf('\n'); start += 1) {
+                for (let end = start; end <= value.indexOf('\n'); end += 1) {
+                    const result = toggleInlineFormat(value, {end, start}, 'bold')?.value ?? value;
+
+                    expect(withoutMarkers(result)).toBe(withoutMarkers(value));
+                    expect(findTables(result)[0]?.rows[0]?.cells.length).toBe(2);
+                }
+            }
+        }
     });
 
     test('takes the format off every numbered title of a long text', () => {

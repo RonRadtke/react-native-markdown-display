@@ -132,8 +132,7 @@ describe('findTables', () => {
             const cellSpans = buildMarkdownSpans(source).filter(span => span.type === 'table-header-cell' || span.type === 'table-cell');
             const cells = table.rows.flatMap(row => row.cells.slice(0, table.alignments.length)).filter(cell => cell.markdown !== '');
 
-            // The core starts a cell's content after the backslash of a leading escaped pipe.
-            expect(cellSpans.map(span => [span.start, span.end])).toEqual(cells.map(cell => [cell.start + (cell.markdown.startsWith('\\|') ? 1 : 0), cell.end]));
+            expect(cellSpans.map(span => [span.start, span.end])).toEqual(cells.map(cell => [cell.start, cell.end]));
         }
     });
 

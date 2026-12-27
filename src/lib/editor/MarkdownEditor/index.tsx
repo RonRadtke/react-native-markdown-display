@@ -30,10 +30,12 @@ const MODE_ORDER: readonly MarkdownEditorMode[] = ['plaintext', 'wysiwyg'];
  * same text, so the selection, shortcuts and commands are shared. With
  * `tableEditing="grid"` rich mode edits tables as grids (`MarkdownIslandInput`).
  */
-const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardRef<MarkdownInputInstance, MarkdownEditorProps>(function MarkdownEditor({colorScheme, containerStyle, editorStyle, enableShortcuts = true, formatStyles, markdownit, mode: controlledMode, onBlur, onChangeText, onFocus, onModeChange, onSelectionChange, resolveCommandPayload, richInputComponent, showModeToggle = true, tableEditing = 'source', textStyle, toolbarItems = DEFAULT_EXPANDED_TOOLBAR_ITEMS, underline, value, ...textInputProps}, ref) {
+const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardRef<MarkdownInputInstance, MarkdownEditorProps>(function MarkdownEditor({autoFocus, colorScheme, containerStyle, editorStyle, enableShortcuts = true, formatStyles, markdownit, mode: controlledMode, onBlur, onChangeText, onFocus, onModeChange, onSelectionChange, resolveCommandPayload, richInputComponent, showModeToggle = true, tableEditing = 'source', textStyle, toolbarItems = DEFAULT_EXPANDED_TOOLBAR_ITEMS, underline, value, ...textInputProps}, ref) {
     const richInput = richInputComponent ?? (tableEditing === 'grid' ? MarkdownIslandInput : MarkdownStyledTextInput);
     const [internalMode, setInternalMode] = useState<MarkdownEditorMode>('plaintext');
     const mode = controlledMode ?? internalMode;
+    // `autoFocus` counts until an input had the focus. After that the input of another mode takes over the focus and the caret below, or stays without them.
+    const [hadFocus, setHadFocus] = useState(false);
     const {acceptCaret, moveCaret, selection, settleCaret} = useCaret(value);
     const inputRef = useRef<MarkdownInputInstance | null>(null);
     const setInputRef = useForwardedInputRef(ref, inputRef);
@@ -146,6 +148,7 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
                 <MarkdownTextInput
                     {...textInputProps}
                     {...(mode === 'wysiwyg' ? {inputComponent: richInput} : {})}
+                    autoFocus={!hadFocus && autoFocus}
                     enableShortcuts={false}
                     onBlur={event => {
                         isFocusedRef.current = false;
@@ -154,6 +157,7 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
                     onChangeText={handleChangeText}
                     onFocus={event => {
                         isFocusedRef.current = true;
+                        setHadFocus(true);
                         onFocus?.(event);
                     }}
                     onSelectionChange={handleSelectionChange}

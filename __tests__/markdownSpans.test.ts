@@ -295,7 +295,7 @@ describe('block structure', () => {
         expect(kindsOf('a | b\n--- | ---\n1 | 2\n# heading')).toEqual(['table-header', 'table-delimiter', 'table-row', 'heading']);
         expect(kindsOf('| a | b |\n|---|\n')).toEqual(['paragraph', 'paragraph', 'blank']);
         expect(kindsOf('- item\n| a | b |\n|---|---|')).toEqual(['paragraph', 'paragraph', 'paragraph']);
-        expect(spansOf('| `x\\|y` | a\\\\|*b* |\n|---|---|').filter(span => /^(inline-code|italic|escape)/.test(span))).toEqual(['inline-code:"x\\\\|y"', 'escape:"|"', 'escape:"|"', 'escape:"|"', 'italic:"b"']);
+        expect(spansOf('| `x\\|y` | a\\\\|*b* |\n|---|---|').filter(span => /^(inline-code|italic|escape)/.test(span))).toEqual(['inline-code:"x\\\\|y"', 'escape:"|"', 'escape:"\\\\|"', 'escape:"|"', 'italic:"b"']);
         expect(spansOf('| a |\n|---|\n| 1 | dropped |').filter(span => span.startsWith('table-extra-cell'))).toEqual(['table-extra-cell:""']);
     });
 
