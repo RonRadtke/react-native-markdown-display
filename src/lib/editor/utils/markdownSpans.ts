@@ -77,7 +77,7 @@ export interface MarkdownParsedLine {
 }
 
 export interface MarkdownEditorLine {
-    /** Stable React key: unique within the model, unchanged while the line's parse is unchanged. */
+    /** Unique within the model and unchanged while the line's parse is unchanged; `keepLineKeys` gives keys that also survive an edit of the line. */
     readonly key: string;
     readonly kind: MarkdownLineKind;
     /** Heading level for heading lines, otherwise 0. */
@@ -95,6 +95,13 @@ export interface MarkdownEditorLine {
 export interface MarkdownEditorModel {
     readonly lines: readonly MarkdownEditorLine[];
     readonly source: string;
+}
+
+/** The lines of a model with keys that follow each line from edit to edit; see `keepLineKeys`. */
+export interface MarkdownKeyedLines {
+    readonly lines: readonly MarkdownEditorLine[];
+    readonly model: MarkdownEditorModel;
+    readonly nextKey: number;
 }
 
 const defaultParser = new MarkdownIt();
@@ -1944,4 +1951,51 @@ export const getActiveCommandsAt = (model: MarkdownEditorModel, offset: number):
     }
 
     return active;
+};
+
+const isSameSpan = (left: MarkdownSpan, right: MarkdownSpan): boolean => left.type === right.type && left.start === right.start && left.end === right.end && left.contentStart === right.contentStart && left.contentEnd === right.contentEnd && left.level === right.level && left.ordered === right.ordered && left.replacement === right.replacement;
+
+const isSameParse = (left: MarkdownParsedLine, right: MarkdownParsedLine): boolean => left === right || (left.runs.length === right.runs.length && left.spans.length === right.spans.length && left.runs.every((run, index) => run.styleKey === right.runs[index]!.styleKey && run.text === right.runs[index]!.text) && left.spans.every((span, index) => isSameSpan(span, right.spans[index]!)));
+
+/**
+ * The lines of `model` with the keys their counterparts had in `previous`, for a list that renders one element per line.
+ *
+ * Unchanged lines at the start and at the end keep their key, and the changed lines in between take over the old keys
+ * in order, so the line being typed in keeps its key and every other line keeps its key when lines are added or
+ * removed. A line that parses as before also keeps its `parsed` object, even when its block was parsed again. Keys are
+ * unique within the result. Pass each result back in as `previous`, separately for every rendered list.
+ */
+export const keepLineKeys = (previous: MarkdownKeyedLines | null, model: MarkdownEditorModel): MarkdownKeyedLines => {
+    if (previous?.model === model) {
+        return previous;
+    }
+
+    const before = previous?.lines ?? [];
+    const shared = Math.min(before.length, model.lines.length);
+    let head = 0;
+    let tail = 0;
+    let nextKey = previous?.nextKey ?? 0;
+
+    while (head < shared && before[head]!.text === model.lines[head]!.text) {
+        head += 1;
+    }
+
+    while (tail < shared - head && before[before.length - 1 - tail]!.text === model.lines[model.lines.length - 1 - tail]!.text) {
+        tail += 1;
+    }
+
+    const lines = model.lines.map((line, index) => {
+        const fromEnd = model.lines.length - index;
+        const old = fromEnd <= tail ? before[before.length - fromEnd] : index < shared - tail ? before[index] : undefined;
+
+        if (!old) {
+            nextKey += 1;
+
+            return {...line, key: String(nextKey)};
+        }
+
+        return {...line, key: old.key, parsed: isSameParse(old.parsed, line.parsed) ? old.parsed : line.parsed};
+    });
+
+    return {lines, model, nextKey};
 };

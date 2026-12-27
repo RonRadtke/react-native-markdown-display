@@ -3,6 +3,7 @@ import ins from 'markdown-it-ins';
 
 import {buildMarkdownEditorModel, buildMarkdownSpans, getActiveCommandsAt} from '../src';
 import type {MarkdownSpan, MarkdownSpanType} from '../src';
+import {keepLineKeys, type MarkdownKeyedLines} from '../src/lib/editor/utils/markdownSpans';
 
 /** Deterministic pseudo random numbers so failures reproduce. */
 const createRandom = (seed: number): (() => number) => {
@@ -620,5 +621,81 @@ describe('getActiveCommandsAt', () => {
         expect(at('# h\n- a\n1. b\n> q\n```\nc\n```', 12)).toEqual(['ordered-list']);
         expect(at('# h\n- a\n1. b\n> q\n```\nc\n```', 16)).toEqual(['blockquote']);
         expect(at('# h\n- a\n1. b\n> q\n```\nc\n```', 21)).toEqual(['code-block']);
+    });
+});
+
+describe('keepLineKeys', () => {
+    const start = (source: string): MarkdownKeyedLines => keepLineKeys(null, buildMarkdownEditorModel(source));
+    const edit = (previous: MarkdownKeyedLines, source: string): MarkdownKeyedLines => keepLineKeys(previous, buildMarkdownEditorModel(source));
+    const keysOf = (keyed: MarkdownKeyedLines): string[] => keyed.lines.map(line => line.key);
+    const FENCE = `\`\`\`js\n${Array.from({length: 500}, (_, index) => `const value${index % 7} = ${index % 5};\n`).join('')}\`\`\``;
+
+    test.each<[string, string, number]>([
+        ['a heading', 'intro\n\n# head\n\ntext', 2],
+        ['a paragraph of several lines', 'one\ntwo **bold**\nthree\nfour\n\ntail', 1],
+        ['a fence', `before\n\n${FENCE}\n\nafter`, 250],
+        ['a table', `| a | b |\n|---|---|\n${'| 1 | 2 |\n'.repeat(20)}`, 9],
+        ['one of several equal lines', 'same\n\nsame\n\nsame\n\nsame', 4],
+    ])('typing in %s keeps every key and every other parsed line', (_name, source, index) => {
+        let keyed = start(source);
+        const first = keyed;
+
+        for (const character of 'typed') {
+            const line = keyed.lines[index]!;
+            const at = line.start + Math.min(2, line.text.length);
+            const next = edit(keyed, `${keyed.model.source.slice(0, at)}${character}${keyed.model.source.slice(at)}`);
+
+            expect(keysOf(next)).toEqual(keysOf(first));
+            expect(next.lines.flatMap((current, position) => (current.parsed === keyed.lines[position]!.parsed ? [] : [position]))).toEqual([index]);
+            keyed = next;
+        }
+    });
+
+    test('a line whose styling changes with its text unchanged gets the new parse', () => {
+        const before = start('plain *text\nend');
+        const after = edit(before, 'plain *text\nend*');
+
+        expect(keysOf(after)).toEqual(keysOf(before));
+        expect(after.lines[0]!.parsed).toBe(after.model.lines[0]!.parsed);
+        expect(after.lines[0]!.parsed).not.toEqual(before.lines[0]!.parsed);
+    });
+
+    test('keys follow their line when lines are inserted or removed', () => {
+        const before = start('a\n\nb\n\nb\nc');
+        const [a, gap, b, secondGap, secondB, c] = keysOf(before);
+        const inserted = edit(before, 'a\n\nnew\nlines\n\nb\n\nb\nc');
+
+        expect(keysOf(inserted)).toEqual([a, gap, expect.any(String), expect.any(String), expect.any(String), b, secondGap, secondB, c]);
+        expect(keysOf(edit(inserted, 'a\n\nb\n\nb\nc'))).toEqual([a, gap, b, secondGap, secondB, c]);
+        expect(keysOf(edit(before, 'b\n\nb\nc'))).toEqual([b, secondGap, secondB, c]);
+    });
+
+    test('a line break keeps the key of the line it splits, or of the text it moves down', () => {
+        const before = start('one\nmiddle\ntwo');
+        const [one, middle, two] = keysOf(before);
+
+        expect(keysOf(edit(before, 'one\nmid\ndle\ntwo'))).toEqual([one, middle, expect.any(String), two]);
+        expect(keysOf(edit(before, 'one\nmiddle\n\ntwo'))).toEqual([one, middle, expect.any(String), two]);
+        expect(keysOf(edit(before, 'one\n\nmiddle\ntwo'))).toEqual([one, expect.any(String), middle, two]);
+    });
+
+    test('keys stay unique under random edits, also when an earlier text returns', () => {
+        const random = createRandom(77);
+        const pieces = ['\n', '\n\n', 'a', '*', '`', '# ', '- ', '> ', '```\n', '| a |\n|---|\n', 'same\n', '\r\n'];
+        let keyed = start('');
+        const sources = [''];
+
+        for (let round = 0; round < 600; round += 1) {
+            const {source} = keyed.model;
+            const from = Math.floor(random() * (source.length + 1));
+            const to = Math.min(source.length, from + (random() < 0.4 ? Math.floor(random() * 12) : 0));
+            const next = random() < 0.1 ? sources[Math.floor(random() * sources.length)]! : `${source.slice(0, from)}${pieces[Math.floor(random() * pieces.length)]!}${source.slice(to)}`;
+
+            keyed = edit(keyed, next);
+            sources.push(next);
+            expect(new Set(keysOf(keyed)).size).toBe(keyed.lines.length);
+            // Apart from the key, the lines are those of the model.
+            expect(keyed.lines.map(({key: _key, ...line}) => line)).toEqual(keyed.model.lines.map(({key: _key, ...line}) => line));
+        }
     });
 });
