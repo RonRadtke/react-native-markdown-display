@@ -63,7 +63,7 @@ This library serves a dual role in an AI chat interface (similar to Claude or Ch
 |---|---|---|
 | `editorCommands.test.ts` | 174 | Every `formatMarkdown` action: wrap, unwrap, toggle, edge cases, commands beside a table |
 | `markdownSpans.test.ts` | 67 | Span parser: line and document parity with markdown-it (inline and block formats), invariants, block rules, nesting limits, toolbar state |
-| `editorToggleFormat.test.ts` | 87 | Format buttons: taking a format off or giving it to nested, quoted and multi-line text, block markers, links and code, second press |
+| `editorToggleFormat.test.ts` | 103 | Format buttons: taking a format off or giving it to nested, quoted and multi-line text, block markers, links and code, second press |
 | `nativeCaret.native.test.tsx` | 71 (iOS), 81 (Android) | Caret and text order on a model of the native inputs after commands, Enter, typing, refused text, mode switches and in grids |
 | `MarkdownComposer.test.tsx` | 21 | Compact/expanded modes, prompts, preview |
 | `MarkdownEditor.test.tsx` | 47 | Modes, shared selection, commands, Enter continuation, toolbar highlighting, table grids |

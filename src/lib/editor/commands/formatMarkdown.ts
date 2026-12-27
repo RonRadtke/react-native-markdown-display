@@ -122,6 +122,9 @@ const insertInline = (value: string, {end, start}: MarkdownSelection, text: stri
     return createResult(value.slice(0, start) + text + value.slice(end), {start: start + selected.start, end: start + selected.end});
 };
 
+/** Stands where the user types the text of a new format. */
+export const PLACEHOLDER = 'text';
+
 export const applyInlineFormat = (value: string, selection: MarkdownSelection | undefined, format: MarkdownInlineFormat): MarkdownCommandResult => {
     let {start, end} = normalizeSelection(value, selection);
     const selectedText = value.slice(start, end);
@@ -147,7 +150,7 @@ export const applyInlineFormat = (value: string, selection: MarkdownSelection | 
     }
 
     const marker = format === 'italic' && (isWordCharacter(value[start - 1]) || isWordCharacter(value[end])) ? '*' : INLINE_MARKERS[format];
-    const content = text.length > 0 ? text : 'text';
+    const content = text.length > 0 ? text : PLACEHOLDER;
 
     return insertInline(value, {start, end}, marker + content + marker, {start: marker.length, end: marker.length + content.length});
 };

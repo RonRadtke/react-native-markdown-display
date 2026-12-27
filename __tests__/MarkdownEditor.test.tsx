@@ -471,7 +471,7 @@ describe('MarkdownEditor', () => {
         ['Bold', 'a **bold text| here** b', 'a bold text| here b'],
         ['Bold', '**hello [world] again**', '**hello** [world] **again**'],
         ['Bold', '**[hello] world**', '[hello] **world**'],
-        ['Bold', 'a **bold**| b', 'a **bold****[text]** b'],
+        ['Bold', 'a **bold**| b', 'a **bold[text]** b'],
         ['Bold', '[# Heading with **bold** text]', '# **[Heading with bold text]**'],
         ['Bold', '[- one\n- two]', '- **[one**\n- **two]**'],
         ['Bold', '**Note**[:] this', '**Note[:]** this'],

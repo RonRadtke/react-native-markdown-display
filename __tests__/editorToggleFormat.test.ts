@@ -135,8 +135,34 @@ describe('toggleInlineFormat', () => {
 
     test('a caret outside the format and a selection without text get the plain command', () => {
         expect(toggle('pla⟦⟧in', 'bold')).toBeNull();
-        expect(toggle('**bold**⟦⟧', 'bold')).toBeNull();
+        expect(toggle('**bold**⟦⟧', 'italic')).toBeNull();
+        expect(toggle('**bold** ⟦⟧', 'bold')).toBeNull();
         expect(toggle('one⟦ ⟧two', 'bold')).toBeNull();
+    });
+
+    test.each<[string, MarkdownInlineFormat, string]>([
+        ['a **bold**⟦⟧ b', 'bold', 'a **bold⟦text⟧** b'],
+        ['a ⟦⟧**bold**', 'bold', 'a **⟦text⟧bold**'],
+        ['a **bold**⟦⟧b', 'bold', 'a **bold⟦text⟧**b'],
+        ['`npm`⟦⟧', 'inline-code', '`npm⟦text⟧`'],
+        ['`` a` ``⟦⟧', 'inline-code', '`` a`⟦text⟧ ``'],
+        ['~~old~~⟦⟧', 'strikethrough', '~~old⟦text⟧~~'],
+        ['_a_⟦⟧', 'italic', '_a⟦text⟧_'],
+        ['***both***⟦⟧', 'bold', '***both⟦text⟧***'],
+        ['***both***⟦⟧', 'italic', '***both**⟦text⟧*'],
+        ['**_both_**⟦⟧', 'bold', '**_both⟦text⟧_**'],
+        ['⟦⟧**_both_**', 'bold', '**_⟦text⟧both_**'],
+        ['~~**Done.**~~⟦⟧', 'strikethrough', '~~**Done.⟦text⟧**~~'],
+        ['**run `code.`**⟦⟧', 'bold', '**run `code.`⟦text⟧**'],
+        ['**see [docs.](url)**⟦⟧', 'bold', '**see [docs.](url)⟦text⟧**'],
+        ['| **a**⟦⟧ | b |\n|---|---|', 'bold', '| **a⟦text⟧** | b |\n|---|---|'],
+    ])('a caret beside the format puts the placeholder into it: %j, %s', (marked, format, expected) => {
+        expect(toggle(marked, format)).toBe(expected);
+    });
+
+    test('a caret beside a format whose markers do not touch the new ones gets the plain command', () => {
+        expect(toggle('_**both**_⟦⟧', 'bold')).toBeNull();
+        expect(toggle('[**link**](url)⟦⟧', 'bold')).toBeNull();
     });
 
     test('reads the text with the parser of the options', () => {
@@ -168,7 +194,7 @@ describe('toggleInlineFormat', () => {
                 for (let end = start; end <= value.indexOf('\n'); end += 1) {
                     const result = toggleInlineFormat(value, {end, start}, 'bold')?.value ?? value;
 
-                    expect(withoutMarkers(result)).toBe(withoutMarkers(value));
+                    expect(withoutMarkers(result.replace('text', ''))).toBe(withoutMarkers(value));
                     expect(findTables(result)[0]?.rows[0]?.cells.length).toBe(2);
                 }
             }

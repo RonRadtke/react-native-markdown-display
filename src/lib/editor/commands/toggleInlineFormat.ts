@@ -1,3 +1,4 @@
+import {PLACEHOLDER} from './formatMarkdown';
 import {buildInlineRanges, buildMarkdownSpans, isPunctuation} from '../utils/markdownSpans';
 
 import type {MarkdownCommandResult, MarkdownInlineFormat, MarkdownSelection} from '../types';
@@ -514,10 +515,37 @@ export const getInlineFormats = (value: string, selection: MarkdownSelection, op
 const findSpanAt = ({passages}: Reading, caret: number, format: MarkdownInlineFormat): MarkdownSpan | undefined => passages.flatMap(({spans}) => spans.filter(({end, start, type}) => type === format && start < caret && caret < end)).pop();
 
 /**
+ * Where new text joins the format that ends or starts at a caret, null without one. Markers of its own would touch those
+ * of that format, and `**a****b**` does not read as two bold words.
+ */
+const findJoint = (value: string, {passages}: Reading, caret: number, format: MarkdownInlineFormat): number | null => {
+    const spans = passages.flatMap(passage => passage.spans);
+    const enter = (edge: 'end' | 'start', inner: 'contentEnd' | 'contentStart', offset: -1 | 0): number | null => {
+        let isFound = false;
+        let joint = caret;
+
+        // Outer spans come first, so `***a***` leads through the italic text to the bold one. In `**_a_**` and `**~~a.~~**` the text goes into the inner format, too, whose marker would not count between it and a letter or full stop.
+        for (const span of spans) {
+            const marker = value[joint + offset];
+            const isFragile = isContainer(span) && span.type !== 'link' && (marker === '_' || isPunctuation(value.charCodeAt(span[inner] + offset)));
+
+            if (span[edge] === joint && (isFound ? isFragile : marker === value[caret + offset])) {
+                isFound ||= span.type === format;
+                joint = span[inner];
+            }
+        }
+
+        return isFound ? joint : null;
+    };
+
+    return enter('end', 'contentEnd', -1) ?? enter('start', 'contentStart', 0);
+};
+
+/**
  * Presses a format button: takes the format off the selected text when all of it has it, off the whole span for a
  * caret, and otherwise gives it to all of it, block by block. Every result is read again and has to show the same text
- * and the same other formats; a selection for which there is no such result stays as it is. Null for a caret outside
- * the format and a selection without text, which get the plain command.
+ * and the same other formats; a selection for which there is no such result stays as it is. A caret beside the format
+ * gets the placeholder in it. Null for any other caret and a selection without text, which get the plain command.
  */
 export const toggleInlineFormat = (value: string, selection: MarkdownSelection, format: MarkdownInlineFormat, options: MarkdownSpanOptions = {}): MarkdownCommandResult | null => {
     // Who has an underline button uses the syntax, also where the parser of the input was not told.
@@ -532,7 +560,9 @@ export const toggleInlineFormat = (value: string, selection: MarkdownSelection, 
     const span = isCaret ? findSpanAt(reading, selection.start, format) : undefined;
 
     if (isCaret && !span) {
-        return null;
+        const joint = findJoint(value, reading, selection.start, format);
+
+        return joint === null ? null : {selection: {end: joint + PLACEHOLDER.length, start: joint}, value: value.slice(0, joint) + PLACEHOLDER + value.slice(joint)};
     }
 
     if (span && (selection.start < span.contentStart || selection.start > span.contentEnd)) {
