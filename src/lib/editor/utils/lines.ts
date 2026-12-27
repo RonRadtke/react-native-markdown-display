@@ -19,7 +19,10 @@ const MARKERS: readonly (readonly [LineMarkerKind, RegExp])[] = [
     ['ordered', /^\d{1,9}[.)](?:[ \t]+|(?=\r?$))/],
 ];
 
-const QUOTE_MARKER = / {0,3}>[ \t]?/g;
+/** Quote markers and the indentation in front of them, which has no limit for the first one: it can stand in a nested item. */
+const QUOTE = /^(?:[ \t]*>[ \t]?(?: {0,3}>[ \t]?)*)?/;
+
+const QUOTE_MARKER = /[ \t]*>[ \t]?/g;
 
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/;
 
@@ -59,11 +62,11 @@ export const getLineEnd = (value: string, offset: number): number => {
 };
 
 export const parseLinePrefix = (line: string): LinePrefix => {
-    const quote = /^(?: {0,3}>[ \t]?)*/.exec(line)?.[0] ?? '';
+    const quote = QUOTE.exec(line)?.[0] ?? '';
     const content = line.slice(quote.length);
     const indent = /^[ \t]*/.exec(content)?.[0] ?? '';
     const rest = content.slice(indent.length);
-    const columns = [...(quote.match(QUOTE_MARKER) ?? []).map(part => part.indexOf('>')), getColumns(indent)];
+    const columns = [...(quote.match(QUOTE_MARKER) ?? []).map(part => getColumns(part.slice(0, part.indexOf('>')))), getColumns(indent)];
 
     if (!isRule(content)) {
         for (const [kind, pattern] of MARKERS) {

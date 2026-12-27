@@ -136,10 +136,10 @@ export const findItemEnd = (value: string, offset: number, blocks: readonly Bloc
 export const getMarkerColumn = (value: string, {end, start}: TextRange, blocks: readonly Block[]): number => {
     const firstLine = getLineIndex(value, start);
     const lastLine = getLineIndex(value, end);
-    const item = blocks.filter(({endLine, startLine, token}) => token.type === 'list_item_open' && startLine < firstLine && lastLine < endLine).pop();
-    const itemStart = item ? getLineOffset(value, item.startLine) : 0;
-    const itemPrefix = item ? parseLinePrefix(value.slice(itemStart, getLineEnd(value, itemStart))) : null;
-    const itemColumn = itemPrefix?.quote === '' ? getContentColumn(itemPrefix) : 0;
+    const items = blocks.filter(({endLine, startLine, token}) => token.type === 'list_item_open' && startLine < firstLine && lastLine < endLine).map(({startLine}) => parseLinePrefix(value.split('\n')[startLine] ?? ''));
+    // An item inside a quote counts its columns from there.
+    const item = items.filter(({quote}) => quote === '').pop();
+    const itemColumn = item ? getContentColumn(item) : 0;
     let column = Infinity;
 
     for (const line of value.slice(start, end).split('\n')) {

@@ -196,7 +196,7 @@ const applyCodeBlock = (value: string, selection: MarkdownSelection): MarkdownCo
     const continuation = (front.quote + front.indent + (isHeading ? '' : front.marker)).replace(/[^ \t>]/g, ' ');
     const item = {contentColumn: isHeading ? getColumns(front.indent) : getContentColumn(front), quoteDepth: front.columns.length - 1};
     const linesBelow = value.slice(lineStart, end).split('\n').slice(1);
-    const goesOn = !/\S$/.test(front.marker) && getColumns(front.indent) < (front.quote === '' ? column : 0) + 4 && linesBelow.every(line => (item.quoteDepth === 0 && isBlank(line)) || isInItem(parseLinePrefix(line), item));
+    const goesOn = !/\S$/.test(front.marker) && front.columns.every((columns, index) => columns < (index === 0 ? column : 0) + 4) && linesBelow.every(line => (item.quoteDepth === 0 && isBlank(line)) || isInItem(parseLinePrefix(line), item));
     let indentation = goesOn ? continuation : '';
 
     if (!isMidLine && (!goesOn || isHeading || front.quote + front.marker === '')) {

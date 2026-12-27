@@ -528,6 +528,13 @@ describe('block commands keep lists, quotes, code blocks and tables intact', () 
         ['the opening line of a code block', 'bullet-list', '```sh¦\nnpm i\n```\nend', '- ```sh¦\n  npm i\n  ```\nend'],
         ['an item that starts with a table', 'bullet-list', '- | A¦ |\n  |---|\n  | 1 |', '| A¦ |\n  |---|\n  | 1 |'],
         ['an item below which a list goes on', 'bullet-list', '- a\n    - b¦\n        - c', '- a\n    b¦\n     - c', '- a\n    - b\n      - c'],
+        ['words in a quote below a number', 'code-block', '1. Ask Tom:\n    > [due when]\n    > or never\n2. Call Ann', '1. Ask Tom:\n    > ```\n    > [due when]\n    > ```\n    > or never\n2. Call Ann'],
+        ['a quote in a nested item', 'bullet-list', '- a\n  - b\n    - c\n      > d¦', '- a\n  - b\n    - c\n      > - d¦'],
+        ['a line below a list in a quote', 'blockquote', '- a\n  > 1. b\n  > c¦', '- a\n  > 1. b\n  c¦'],
+        ['an item above a quote', 'ordered-list', '1. Ask Tom:¦\n    > due when\n2. Call Ann', 'Ask Tom:¦\n   > due when\n2. Call Ann', '1. Ask Tom:\n   > due when\n2. Call Ann'],
+        ['a nested item above a quote', 'bullet-list', '- a\n    - b¦\n        > c', '- a\n    b¦\n     > c', '- a\n    - b\n      > c'],
+        ['an item directly above a table', 'bullet-list', `- a\n- Intro:¦\n${table('  ')}\n- b`, `- a\nIntro:¦\n${table('  ')}\n- b`],
+        ['the first item of a list with code in the next one', 'ordered-list', `1. Clone¦\n2. Install\n\n${code('    ')}\n3. Run`, `Clone¦\n2. Install\n\n${code('    ')}\n3. Run`],
     ] as const)('%s: %s, and back', (_name, format, marked, expected, back: string = unmark(marked)) => {
         const once = block(marked, format);
 
@@ -542,8 +549,10 @@ describe('block commands keep lists, quotes, code blocks and tables intact', () 
         ['a heading above a table becomes an item with the table', 'bullet-list', `## Intro:¦\n${table('')}`, `- Intro:¦\n${table('  ')}`],
         ['the opening line of a code block takes no heading', 'heading-two', 'Try this:\n```sh¦\nnpm i\n```\nThen restart.', 'Try this:\n```sh¦\nnpm i\n```\nThen restart.'],
         ['code stays code without the item around it', 'ordered-list', `1. Install¦\n\n${code('    ')}`, `Install¦\n\n${code('   ')}`],
+        ['text stays text without the item around it', 'ordered-list', '1. a¦\n\n    b', 'a¦\n\n   b'],
         ['code stays code below a heading', 'heading-one', `1. Install¦\n\n${code('    ')}`, `# Install¦\n\n${code('   ')}`],
         ['a list stays a list without the item around it', 'ordered-list', '1. a¦\n    - b\n    - c', 'a¦\n   - b\n   - c'],
+        ['a quote sign in indented code is no quote', 'code-block', 'a\n\n    > [b]', 'a\n\n```\n[    > b]\n```'],
         ['a table takes the text above it out of a quote', 'blockquote', `> Intro:\n${table('> ', '¦')}`, `Intro:\n${table('', '¦')}`],
     ] as const)('%s', (_name, format, marked, expected) => {
         expect(block(marked, format)).toBe(expected);

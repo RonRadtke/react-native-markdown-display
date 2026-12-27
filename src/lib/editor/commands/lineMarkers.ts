@@ -130,7 +130,7 @@ const getShifts = (items: readonly Pick<ListItem, 'quoteDepth' | 'shift'>[]): nu
     return shifts;
 };
 
-/** Whether the tables, code blocks and list items that stand four or more columns in are still there without the markers above them, and no text turned into code. */
+/** Whether the tables are still there without the markers above them, and the code blocks, quotes and list items that stand four or more columns in, and no text turned into code. */
 const keepsBlocks = (blocks: readonly Block[], nextBlocks: readonly Block[], lines: readonly Line[], firstLine: number): boolean => {
     const getKey = ({startLine, token}: Block): string => `${token.type} ${startLine}`;
     const keys = new Set(blocks.map(getKey));
@@ -140,7 +140,12 @@ const keepsBlocks = (blocks: readonly Block[], nextBlocks: readonly Block[], lin
         const line = lines[block.startLine - firstLine];
         const {type} = block.token;
 
-        return line === undefined || getTextColumn(line) < 4 || !(type === 'table_open' || type === 'fence' || (type === 'list_item_open' && !line.isSelected)) || nextKeys.has(getKey(block));
+        if (line === undefined || nextKeys.has(getKey(block))) {
+            return true;
+        }
+
+        // Closer to the margin only a table can end, when the text above it joins another item.
+        return type !== 'table_open' && (Math.max(...line.columns) < 4 || !(type === 'fence' || type === 'blockquote_open' || (type === 'list_item_open' && !line.isSelected)));
     };
 
     return blocks.every(isKept) && nextBlocks.every(block => block.token.type !== 'code_block' || keys.has(getKey(block)));
@@ -229,8 +234,8 @@ export const applyLineMarker = (value: string, selection: MarkdownSelection, {ki
         const isItem = isListKind(line.kind);
         const ownBlock = joinedLines.get(firstLine + index);
         const nextLine = lines[index + 1];
-        // The rows below the first one of a table, and a list or code block further in than an indented text, belong inside of the new item.
-        const isHanging = isList && !isItem && nextLine !== undefined && (nextLine.columns[quoteDepth] ?? 0) > columns && (ownBlock?.token.type === 'table_open' || (columns > 0 && (nextLine.isFixed || isListKind(nextLine.kind))));
+        // The rows below the first one of a table, and a list, quote or code block further in than an indented text, belong inside of the new item.
+        const isHanging = isList && !isItem && nextLine !== undefined && (nextLine.columns[quoteDepth] ?? 0) > columns && (ownBlock?.token.type === 'table_open' || (columns > 0 && (nextLine.isFixed || isListKind(nextLine.kind) || nextLine.columns.length > line.columns.length)));
         const nextContentColumn = nextColumns + inserted.length;
         const textColumn = isItem ? getContentColumn(line) : columns;
         const item = {contentColumn: textColumn + (isItem ? 0 : isHanging ? 1 : inserted.length), quoteDepth};
@@ -243,14 +248,20 @@ export const applyLineMarker = (value: string, selection: MarkdownSelection, {ki
         }
 
         const block = ownBlock?.token.type === 'fence' ? ownBlock : blocksBelow.get(firstLine + index);
+        const isTable = block?.token.type === 'table_open';
 
         follower = null;
 
-        if (block) {
+        // A line in between that looks like an item becomes one and takes the block over. In the second pass a table stays, inside of the item above that its text now continues.
+        if (block && !lines.slice(index + 1, block.startLine - firstLine).some(({kind: nextKind}) => isListKind(nextKind)) && !(movesOut && isTable)) {
             const startIndex = Math.max(block.startLine - firstLine, index + 1);
             const endIndex = block.endLine - firstLine;
             const blockColumns = getInnerColumns(lines.slice(startIndex, endIndex), 0, {contentColumn: 0, quoteDepth});
-            const blockShift = isList ? nextContentColumn - Math.min(textColumn, blockColumns) : nextColumns - textColumn;
+            let blockShift = nextColumns - textColumn;
+
+            if (isList) {
+                blockShift = isTable ? Math.max(nextContentColumn - blockColumns, 0) : nextContentColumn - Math.min(textColumn, blockColumns);
+            }
 
             follower = {endIndex, shifts: getShifts([...around, {quoteDepth, shift: blockShift}]), startIndex};
         }
