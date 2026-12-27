@@ -4,7 +4,7 @@ import {Pressable, Text, View} from 'react-native';
 import EditorToolbar from '../EditorToolbar';
 import {applyToolbarAction} from '../commands/formatMarkdown';
 import {executeCommand, isInlineCommand} from '../commands/executeCommand';
-import {removeInlineFormat} from '../commands/removeInlineFormat';
+import {hasInlineFormat, toggleInlineFormat} from '../commands/toggleInlineFormat';
 import {DEFAULT_EXPANDED_TOOLBAR_ITEMS} from '../defaultToolbarItems';
 import MarkdownIslandInput from '../MarkdownIslandInput';
 import MarkdownStyledTextInput, {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
@@ -16,9 +16,11 @@ import {useCaret} from '../utils/useCaret';
 import {useCommittedValue} from '../utils/useCommittedValue';
 import {useForwardedInputRef} from '../utils/useForwardedInputRef';
 
-import type {MarkdownCommand, MarkdownCommandResult, MarkdownEditorMode, MarkdownEditorProps, MarkdownInputInstance, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextOptions, MarkdownToolbarAction} from '../types';
+import type {MarkdownCommand, MarkdownCommandResult, MarkdownEditorMode, MarkdownEditorProps, MarkdownInlineFormat, MarkdownInputInstance, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextOptions, MarkdownToolbarAction} from '../types';
 
 const MODE_LABELS: Record<MarkdownEditorMode, string> = {plaintext: 'Plain text', wysiwyg: 'Rich text'};
+
+const INLINE_FORMATS: readonly MarkdownInlineFormat[] = ['bold', 'italic', 'underline', 'strikethrough', 'inline-code'];
 
 const MODE_ORDER: readonly MarkdownEditorMode[] = ['plaintext', 'wysiwyg'];
 
@@ -41,7 +43,19 @@ const MarkdownEditor = React.forwardRef<MarkdownInputInstance, MarkdownEditorPro
     const latest = useCommittedValue({disabled, onChangeText, resolveCommandPayload, selection, value});
     const outerStyleOptions = useContext(MarkdownStyledTextContext);
     const styleOptions = useMemo<MarkdownStyledTextOptions>(() => ({colorScheme: colorScheme ?? outerStyleOptions.colorScheme, formatStyles: formatStyles ?? outerStyleOptions.formatStyles, markdownit: markdownit ?? outerStyleOptions.markdownit, underline: underline ?? outerStyleOptions.underline}), [colorScheme, formatStyles, markdownit, outerStyleOptions, underline]);
-    const activeCommands = useMemo(() => getActiveCommandsAt(buildMarkdownEditorModel(value, {markdownit: styleOptions.markdownit, underline: styleOptions.underline}), selection.start), [selection.start, styleOptions.markdownit, styleOptions.underline, value]);
+    const activeCommands = useMemo(() => {
+        const options = {markdownit: styleOptions.markdownit, underline: styleOptions.underline};
+        const active = getActiveCommandsAt(buildMarkdownEditorModel(value, options), selection.start);
+
+        if (selection.start === selection.end) {
+            return active;
+        }
+
+        // A button is highlighted for a selection only when it takes the format off all of it.
+        const spans = buildMarkdownSpans(value, options);
+
+        return new Set([...[...active].filter(command => !isInlineCommand(command)), ...INLINE_FORMATS.filter(format => hasInlineFormat(value, spans, selection, format))]);
+    }, [selection, styleOptions.markdownit, styleOptions.underline, value]);
 
     // Each mode has its own native input: keep the keyboard open when the mode changes while typing.
     useLayoutEffect(() => {
@@ -103,14 +117,9 @@ const MarkdownEditor = React.forwardRef<MarkdownInputInstance, MarkdownEditorPro
         }
 
         const payload = resolvedPayload ?? {command};
-        // A highlighted format button takes the format off again; the innermost span comes last.
-        const span =
-            isInlineCommand(payload.command) &&
-            buildMarkdownSpans(current.value, {markdownit: styleOptions.markdownit, underline: styleOptions.underline})
-                .filter(({contentEnd, contentStart, type}) => type === payload.command && contentStart <= current.selection.start && current.selection.end <= contentEnd)
-                .pop();
+        const toggled = isInlineCommand(payload.command) ? toggleInlineFormat(current.value, current.selection, payload.command, text => buildMarkdownSpans(text, {markdownit: styleOptions.markdownit, underline: styleOptions.underline})) : null;
 
-        commit(span ? removeInlineFormat(current.value, current.selection, span) : executeCommand(current.value, current.selection, payload), current);
+        commit(toggled ?? executeCommand(current.value, current.selection, payload), current);
     };
 
     const applyAction = (action: MarkdownToolbarAction): void => {

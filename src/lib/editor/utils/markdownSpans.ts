@@ -186,7 +186,7 @@ const codePointBefore = (src: string, pos: number): number => {
     return pair > 0xffff ? pair : wholeCodePoint(src.charCodeAt(pos - 1));
 };
 
-const isPunctuation = (code: number): boolean => utils.isMdAsciiPunct(code) || utils.isPunctChar(utils.fromCodePoint(code));
+export const isPunctuation = (code: number): boolean => utils.isMdAsciiPunct(code) || utils.isPunctChar(utils.fromCodePoint(code));
 
 /** Port of markdown-it's `StateInline.scanDelims`. */
 const scanDelims = (src: string, start: number, upper: number, canSplitWord: boolean): {canClose: boolean; canOpen: boolean; length: number} => {
