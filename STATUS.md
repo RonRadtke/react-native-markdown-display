@@ -63,14 +63,14 @@ This library serves a dual role in an AI chat interface (similar to Claude or Ch
 |---|---|---|
 | `editorCommands.test.ts` | 119 | Every `formatMarkdown` action: wrap, unwrap, toggle, edge cases |
 | `markdownSpans.test.ts` | 67 | Span parser: line and document parity with markdown-it (inline and block formats), invariants, block rules, nesting limits, toolbar state |
-| `editorToggleFormat.test.ts` | 24 | Format buttons in rich mode: taking a format off nested, quoted and multi-line text, extending it |
+| `editorToggleFormat.test.ts` | 69 | Format buttons: taking a format off or giving it to nested, quoted and multi-line text, block markers, links and code, second press |
 | `MarkdownEditor.android.test.tsx` | 13 | Caret and text order of the Android input after commands, Enter and typing |
 | `MarkdownComposer.test.tsx` | 21 | Compact/expanded modes, prompts, preview |
-| `MarkdownEditor.test.tsx` | 40 | Modes, shared selection, commands, Enter continuation, toolbar highlighting, table grids |
+| `MarkdownEditor.test.tsx` | 44 | Modes, shared selection, commands, Enter continuation, toolbar highlighting, table grids |
 | `tableModel.test.ts` | 39 | Table model: grid parity with markdown-it by fuzz, cell and structural edits, TSV paste |
 | `MarkdownIslandInput.test.tsx` | 54 | Splitting at tables, splicing, whole-value selections, focus and keys, `maxLength`, ref |
 | `MarkdownTableEditor.test.tsx` | 29 | Live cell, escaping, Enter and Tab, paste, actions, selection, accessibility |
-| `MarkdownTextInput.test.tsx` | 24 | Component rendering, toolbar interaction, `onCommand` hook |
+| `MarkdownTextInput.test.tsx` | 29 | Component rendering, toolbar interaction, `onCommand` hook, format buttons in every input |
 | `sealIncompleteMarkdown.test.ts` | 16 | Fence detection: 3/4 backtick, tilde, language tags, mixed fences |
 | `MarkdownStyledTextInput.test.tsx` | 19 | Children equal the value, styles per key, palettes, rejection recovery, refs, use as `inputComponent` |
 | `editorShortcuts.test.ts` | 39 | Typing shortcuts and continuation rules |
@@ -175,5 +175,6 @@ No React, no native event details. Easy to test, easy to extend.
 Commands detect whether the selection is already wrapped and unwrap instead of double-wrapping.
 Implemented for: bold, italic, strikethrough, inline-code, code-block, headings, lists, blockquote.
 
-In rich mode a format button works on the parsed spans (`toggleInlineFormat`), so it also takes a
-format off nested or multi-line text and extends one that the selection has only in part.
+A format button works on the parsed spans (`toggleInlineFormat`, called by `executeCommand`), in every
+input and mode: it takes a format off nested or multi-line text, or gives it to all selected text block
+by block. The result is read again and used only when it shows the same text and the same other formats.

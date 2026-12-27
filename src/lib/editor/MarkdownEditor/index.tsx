@@ -4,23 +4,21 @@ import {Pressable, Text, View} from 'react-native';
 import EditorToolbar from '../EditorToolbar';
 import {applyToolbarAction} from '../commands/formatMarkdown';
 import {executeCommand, isInlineCommand} from '../commands/executeCommand';
-import {hasInlineFormat, toggleInlineFormat} from '../commands/toggleInlineFormat';
+import {getInlineFormats} from '../commands/toggleInlineFormat';
 import {DEFAULT_EXPANDED_TOOLBAR_ITEMS} from '../defaultToolbarItems';
 import MarkdownIslandInput from '../MarkdownIslandInput';
 import MarkdownStyledTextInput, {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
 import MarkdownTextInput from '../MarkdownTextInput';
 import styles from './style';
-import {buildMarkdownEditorModel, buildMarkdownSpans, getActiveCommandsAt} from '../utils/markdownSpans';
+import {buildMarkdownEditorModel, getActiveCommandsAt} from '../utils/markdownSpans';
 import {applyMarkdownShortcut} from '../utils/shortcuts';
 import {useCaret} from '../utils/useCaret';
 import {useCommittedValue} from '../utils/useCommittedValue';
 import {useForwardedInputRef} from '../utils/useForwardedInputRef';
 
-import type {MarkdownCommand, MarkdownCommandResult, MarkdownEditorMode, MarkdownEditorProps, MarkdownInlineFormat, MarkdownInputInstance, MarkdownRefComponent, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextOptions, MarkdownToolbarAction} from '../types';
+import type {MarkdownCommand, MarkdownCommandResult, MarkdownEditorMode, MarkdownEditorProps, MarkdownInputInstance, MarkdownRefComponent, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextOptions, MarkdownToolbarAction} from '../types';
 
 const MODE_LABELS: Record<MarkdownEditorMode, string> = {plaintext: 'Plain text', wysiwyg: 'Rich text'};
-
-const INLINE_FORMATS: readonly MarkdownInlineFormat[] = ['bold', 'italic', 'underline', 'strikethrough', 'inline-code'];
 
 const MODE_ORDER: readonly MarkdownEditorMode[] = ['plaintext', 'wysiwyg'];
 
@@ -52,9 +50,7 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
         }
 
         // A button is highlighted for a selection only when it takes the format off all of it.
-        const spans = buildMarkdownSpans(value, options);
-
-        return new Set([...[...active].filter(command => !isInlineCommand(command)), ...INLINE_FORMATS.filter(format => hasInlineFormat(value, spans, selection, format))]);
+        return new Set([...[...active].filter(command => !isInlineCommand(command)), ...getInlineFormats(value, selection, options)]);
     }, [selection, styleOptions.markdownit, styleOptions.underline, value]);
 
     // Each mode has its own native input: keep the keyboard open when the mode changes while typing.
@@ -116,10 +112,7 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
             return;
         }
 
-        const payload = resolvedPayload ?? {command};
-        const toggled = isInlineCommand(payload.command) ? toggleInlineFormat(current.value, current.selection, payload.command, text => buildMarkdownSpans(text, {markdownit: styleOptions.markdownit, underline: styleOptions.underline})) : null;
-
-        commit(toggled ?? executeCommand(current.value, current.selection, payload), current);
+        commit(executeCommand(current.value, current.selection, resolvedPayload ?? {command}, styleOptions), current);
     };
 
     const applyAction = (action: MarkdownToolbarAction): void => {

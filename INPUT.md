@@ -485,10 +485,26 @@ The package root also exports pure formatting helpers:
 - `applyTableFormat`
 - `createMarkdownTable`
 - `applyMarkdownShortcut`
+- `executeCommand`
 - `normalizeSelection`
 - `getSelectedText`
 
 These are useful if you want to build your own toolbar or command UI.
+
+`executeCommand(value, selection, payload, options?)` is what the buttons of `MarkdownTextInput`, `MarkdownComposer` and `MarkdownEditor` run. For an inline format it reads the structure of the text, as described in [Format buttons](#format-buttons); `options` takes the `markdownit` instance and the `underline` switch of the renderer. `applyInlineFormat` only writes or removes the markers directly around the selection.
+
+### Format buttons
+
+Bold, italic, strikethrough, underline and inline code work the same in `MarkdownTextInput`, `MarkdownComposer` and both modes of `MarkdownEditor`. For selected text:
+
+- When all of it has the format, the button takes the format off, also when it is nested in or part of a longer format. Otherwise all of it gets the format, joined with text of the same format that it touches. Spaces at the ends stay outside the markers.
+- Block markers (`#`, `-`, `1.`, `- [ ]`, `>`, table pipes, fences) stay in front of the format. Several paragraphs, list items or table cells are formatted one by one; a paragraph with soft line breaks keeps one pair of markers.
+- Where the selection starts or ends inside a link or another format, each side gets its own markers: `Hello **world** foo` with `world** foo` selected becomes `Hello **_world_** _foo_`.
+- URLs and code blocks are never changed. A code span, an image or an autolink that is selected only in part gets the format as a whole. Inline code keeps markers inside it as literal text.
+- Markdown cannot format everything: `Hello**!**` is not bold, for example. Punctuation at the ends of the selection that cannot take the markers is left out. When no other text is left, the value stays as it is.
+- Text that would turn into a block marker without its format gets a backslash: `**1. Title**` becomes `1\. Title`.
+
+Without selected text, the button removes the format around the caret or inserts a placeholder.
 
 ## `MarkdownTextInput` Props
 
@@ -577,7 +593,7 @@ export function Composer() {
 | `onModeChange` | `undefined` | Called when the built-in toggle changes the mode |
 | `showModeToggle` | `true` | Renders the plain/rich toggle |
 | `onSelectionChange` | `undefined` | Called with every caret move or selection the native input reports |
-| `toolbarItems` | expanded toolbar | Toolbar items for both modes; buttons of active formats are highlighted and take the format off again |
+| `toolbarItems` | expanded toolbar | Toolbar items for both modes; buttons of active formats are highlighted and take the format off again ([Format buttons](#format-buttons)) |
 | `enableShortcuts` | `true` | Enter continues lists and quotes and exits an empty item |
 | `colorScheme` | `'light'` | Default palette of the rich styling: `'light'` or `'dark'` |
 | `formatStyles` | built-in | `TextStyle` overrides per style key, e.g. `{syntax: {color: '#999'}, heading1: {fontSize: 30}}` |
@@ -605,7 +621,7 @@ The rich input is exported as `MarkdownStyledTextInput`, a `MarkdownInputCompone
 <MarkdownComposer inputComponent={MarkdownStyledTextInput} onChangeText={setValue} value={value} />
 ```
 
-Styling options can be passed as props or through `MarkdownStyledTextContext`.
+Styling options can be passed as props or through `MarkdownStyledTextContext`. The format buttons read the text with the `markdownit` and `underline` of that context, so use it when the renderer has block plugins.
 
 ### Editing tables as grids (experimental)
 
