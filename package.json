@@ -17,7 +17,7 @@
         "lint": "eslint --cache ./src",
         "lint-fix": "eslint --fix --cache ./src",
         "test": "jest",
-        "typecheck": "tsc -p tsconfig.json --noEmit"
+        "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.rn-strict.json"
     },
     "repository": {
         "type": "git",
