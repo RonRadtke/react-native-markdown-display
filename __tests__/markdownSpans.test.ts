@@ -391,31 +391,66 @@ describe('block structure', () => {
         expect(Date.now() - started).toBeLessThan(2000);
     });
 
-    // Eight times the document costs about ten times as much; quadratic work costs about thirty times as much.
+    // CPU time, because other processes change the wall time. Sixteen times the document costs about 25 times as much, quadratic work at least 70 times as much.
     test.each<[string, number, (size: number) => string]>([
-        ['a table', 250, size => `| date | id | qty |\n|---|---|---|\n${'| 2026-01-01 | A-42 | 17 |\n'.repeat(size)}`],
-        ['a paragraph', 250, size => '12:00 **WARN** service `api` failed *again*\n'.repeat(size)],
-        ['a document with many reference definitions', 200, size => Array.from({length: size}, (_, index) => `See [the source][ref-${index}].\n\n[ref-${index}]: https://a.io/${index}\n\n`).join('')],
+        ['a table', 500, size => `| date | id | qty |\n|---|---|---|\n${'| 2026-01-01 | A-42 | 17 |\n'.repeat(size)}`],
+        ['a paragraph', 500, size => '12:00 **WARN** service `api` failed *again*\n'.repeat(size)],
+        ['a document with many reference definitions', 150, size => Array.from({length: size}, (_, index) => `See [the source][ref-${index}].\n\n[ref-${index}]: https://a.io/${index}\n\n`).join('')],
     ])('a keystroke in %s costs time in proportion to its size', (_name, size, document) => {
-        const fastestKeystroke = (source: string): number => {
+        const fastestKeystroke = (source: string, runs: number): number => {
             const middle = source.indexOf('\n', source.length / 2) - 1;
 
             return Math.min(
-                ...Array.from({length: 8}, (_, run) => {
+                ...Array.from({length: runs}, (_, run) => {
                     const edited = `${source.slice(0, middle)}${run}${source.slice(middle)}`;
-                    const started = process.hrtime.bigint();
+                    const started = process.cpuUsage();
 
                     buildMarkdownEditorModel(edited);
                     buildMarkdownSpans(edited);
 
-                    return Number(process.hrtime.bigint() - started);
+                    const {system, user} = process.cpuUsage(started);
+
+                    return system + user;
                 }),
             );
         };
-        const small = fastestKeystroke(document(size));
-        const large = fastestKeystroke(document(size * 8));
+        const small = document(size);
 
-        expect(large / small).toBeLessThan(18);
+        // The first runs are slower, because the engine has not compiled the parser yet.
+        fastestKeystroke(small, 10);
+
+        expect(fastestKeystroke(document(size * 16), 3) / fastestKeystroke(small, 20)).toBeLessThan(50);
+    });
+
+    test('a definition added or removed elsewhere restyles a block that did not change', () => {
+        const isLink = (names: readonly string[]): boolean => buildMarkdownSpans(`see [a]\n\n${names.map(name => `[${name}]: /u\n`).join('')}`).some(span => span.type === 'link');
+
+        expect(isLink([])).toBe(false);
+        expect(isLink(['a'])).toBe(true);
+        expect(isLink(['b'])).toBe(false);
+
+        // More sets of names than are remembered, and back to the first ones.
+        for (let index = 0; index < 20; index += 1) {
+            expect(isLink([`b${index}`])).toBe(false);
+            expect(isLink([`b${index}`, 'a'])).toBe(true);
+        }
+
+        expect(isLink(['b'])).toBe(false);
+        expect(isLink(['a'])).toBe(true);
+        expect(isLink([])).toBe(false);
+    });
+
+    test('a span that ends with the first character of a line is styled there', () => {
+        const [first, second] = buildMarkdownEditorModel('`a\n` b').lines;
+
+        expect(first!.parsed.runs).toEqual([
+            {styleKey: 'syntax', text: '`'},
+            {styleKey: 'inline-code', text: 'a'},
+        ]);
+        expect(second!.parsed.runs).toEqual([
+            {styleKey: 'syntax', text: '`'},
+            {styleKey: '', text: ' b'},
+        ]);
     });
 
     test('multi-line blocks are reported once', () => {
