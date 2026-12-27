@@ -194,7 +194,11 @@ export interface MarkdownEditorProps extends Omit<TextInputProps, 'children' | '
     resolveCommandPayload?: MarkdownCommandPayloadResolver;
     /** Input used in rich mode. Defaults to `MarkdownStyledTextInput`; native add-ons plug in here. */
     richInputComponent?: MarkdownInputComponent;
-    /** How rich mode edits tables: `'source'` (default) styles them in place, `'grid'` edits them as grids (`MarkdownIslandInput`). Ignored when `richInputComponent` is given. */
+    /**
+     * How rich mode edits tables: `'source'` (default) styles them in place, `'grid'` edits them as grids (`MarkdownIslandInput`). Ignored when `richInputComponent` is given.
+     *
+     * @experimental `'grid'` is not validated on devices yet; its behaviour may change in any release.
+     */
     tableEditing?: MarkdownEditorTableEditing;
     /** Render a built-in plain-text/rich mode toggle. Defaults to true. */
     showModeToggle?: boolean;
