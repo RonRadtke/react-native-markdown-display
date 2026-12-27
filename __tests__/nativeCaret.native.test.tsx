@@ -255,6 +255,17 @@ describe('events that arrive before React has rendered', () => {
         expect(device.value().split('\n').slice(4, 6)).toEqual(['| CX | 2 |', '|**text**  |  |']);
     });
 
+    test('typing goes on in the present text after a row that does not fit was refused', async () => {
+        const device = createDevice(value, {maxLength: value.length + 3, tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        await device.press('Add row');
+        expect(device.value()).toBe(value);
+
+        device.type('X');
+        expect(device.value()).toBe(value.replace('C', 'CX'));
+    });
+
     test('typing quickly keeps the order of the characters', () => {
         const device = createDevice(value, {tableEditing: 'grid'});
 

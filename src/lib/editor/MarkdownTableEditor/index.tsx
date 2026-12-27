@@ -1,4 +1,4 @@
-import React, {createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import React, {createContext, useCallback, useContext, useLayoutEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {Platform, Pressable, ScrollView, type StyleProp, Text, TextInput, type TextInputProps, type TextStyle, View, type ViewStyle} from 'react-native';
 
 import {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
@@ -312,6 +312,8 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
     /** What was sent since the last render: the next event of the input can arrive before it. */
     const sentValue = useRef<string | null>(null);
     const sentText = useRef<{column: number; row: number; text: string} | null>(null);
+    /** Ends what `sentValue` says also when the parent ignores it and does not render. */
+    const [, render] = useReducer((count: number) => count + 1, 0);
 
     useLayoutEffect(() => {
         latest.current = {onKeyPress, options, props, table};
@@ -333,6 +335,7 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
 
             if (edit.status !== 'failed' && edit.value !== currentProps.value) {
                 sentValue.current = edit.value;
+                render();
                 currentProps.onChangeText(edit.value);
             }
 
