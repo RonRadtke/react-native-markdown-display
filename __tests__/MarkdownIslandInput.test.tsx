@@ -454,6 +454,24 @@ describe('MarkdownIslandInput', () => {
             }
         });
 
+        test('a cell tapped below an open fence hands its focus to the source the table becomes', () => {
+            const {tree, value} = renderIslands(VALUE, {end: 5, start: 5});
+            const intro = focusProse(tree, 0);
+
+            typeInto(tree, intro, '\n```');
+            act(() => cellButton(tree, 'row 2, column 1').props.onPress());
+
+            const cell = tree.root.findByType(MarkdownTableEditor).findByType(TextInput);
+
+            act(() => mounted(tree, intro)!.props.onBlur({nativeEvent: {}}));
+            jest.mocked(TextInput.prototype.focus).mockClear();
+            act(() => cell.props.onFocus({nativeEvent: {}}));
+
+            expect(prose(tree).map(input => input.props.value)).toEqual([value()]);
+            expect(prose(tree)[0]!.props.selection).toEqual({end: value().indexOf(TABLE), start: value().indexOf(TABLE)});
+            expect(jest.mocked(TextInput.prototype.focus).mock.contexts).toEqual([prose(tree)[0]!.findByType(TextInput).instance]);
+        });
+
         test('the input the focus moves to stays mounted although an open fence takes the table before it', () => {
             jest.useFakeTimers();
 

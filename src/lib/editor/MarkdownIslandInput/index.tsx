@@ -345,6 +345,13 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
         inputs.current.get(target?.key ?? FIRST_KEY)?.focus();
     });
 
+    /** Whether these islands are tables of the whole value: an open code fence in the focused input takes the ones after it once that input is left. */
+    const areTables = (candidates: readonly IslandSegment[]): boolean => {
+        const tables = candidates.length > 0 ? findTables(value, options) : [];
+
+        return candidates.every(island => tables.some(table => table.start === island.start && table.end === island.end));
+    };
+
     const handleProseFocus = (segment: ProseSegment, event: Parameters<NonNullable<typeof onFocus>>[0]): void => {
         cancelResplit();
         focusedKey.current = segment.key;
@@ -355,10 +362,9 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
 
     const handleProseBlur = (segment: ProseSegment, event: Parameters<NonNullable<typeof onBlur>>[0]): void => {
         const release = (): void => setFocused(current => (current?.key === segment.key ? null : current));
-        const tables = islands.length > 0 ? findTables(value, options) : [];
 
         // Splitting anew leaves the other inputs alone if every island is still a table and no input lies directly beside another one.
-        if (segments.length === islands.length * 2 + 1 && islands.every(island => tables.some(table => table.start === island.start && table.end === island.end))) {
+        if (segments.length === islands.length * 2 + 1 && areTables(islands)) {
             release();
         } else {
             cancelResplit();
@@ -481,7 +487,14 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
                                     focusedKey.current = CELL_KEY;
                                     repoint();
                                     setFocused(null);
-                                    setActiveTable(segment.id);
+
+                                    if (focused && !areTables([segment])) {
+                                        // The table becomes source, and its cell input goes: the prose input with it takes the focus.
+                                        setPendingCaret(segment.start);
+                                    } else {
+                                        setActiveTable(segment.id);
+                                    }
+
                                     onFocus?.(event);
                                 }}
                                 onSelectionChange={event => {
