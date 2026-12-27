@@ -44,7 +44,7 @@ This library serves a dual role in an AI chat interface (similar to Claude or Ch
 | `MarkdownEditor` (rich text mode) | Done in JS; checked on an Android emulator, iPhone and real Android phones pending | Styled source: markers stay visible and muted, content styled in place; the text always equals `value`; structure from markdown-it's block parser, inline rules ported; see `doc/wysiwyg-device-checklist.md` |
 | `MarkdownStyledTextInput` | Same | The rich input, usable as `inputComponent` of `MarkdownTextInput` and `MarkdownComposer` |
 | `buildMarkdownSpans` | Done | Span contract (marker and content ranges) for custom and native surfaces |
-| Table grids (`tableEditing="grid"`) | Done in JS, device validation pending | `MarkdownIslandInput` splits the value at its tables; `MarkdownTableEditor` edits one cell at a time and writes back only that cell's source range; `findTables` and the table edit functions are exported |
+| Table grids (`tableEditing="grid"`) | Experimental; done in JS, device validation pending | `MarkdownIslandInput` splits the value at its tables; `MarkdownTableEditor` edits one cell at a time and writes back only that cell's source range; `findTables` and the table edit functions are exported |
 
 ### Example App
 
@@ -61,17 +61,19 @@ This library serves a dual role in an AI chat interface (similar to Claude or Ch
 
 | Test file | Tests | What it covers |
 |---|---|---|
-| `editorCommands.test.ts` | 45 | Every `formatMarkdown` action: wrap, unwrap, toggle, edge cases |
-| `markdownSpans.test.ts` | 34 | Span parser: line and document parity with markdown-it (inline and block formats), invariants, block rules, nesting limits, toolbar state |
+| `editorCommands.test.ts` | 119 | Every `formatMarkdown` action: wrap, unwrap, toggle, edge cases |
+| `markdownSpans.test.ts` | 67 | Span parser: line and document parity with markdown-it (inline and block formats), invariants, block rules, nesting limits, toolbar state |
+| `editorToggleFormat.test.ts` | 24 | Format buttons in rich mode: taking a format off nested, quoted and multi-line text, extending it |
+| `MarkdownEditor.android.test.tsx` | 12 | Caret and text order of the Android input after commands, Enter and typing |
 | `MarkdownComposer.test.tsx` | 21 | Compact/expanded modes, prompts, preview |
-| `MarkdownEditor.test.tsx` | 27 | Modes, shared selection, commands, Enter continuation, toolbar highlighting, table grids |
-| `tableModel.test.ts` | 31 | Table model: grid parity with markdown-it by fuzz, cell and structural edits, TSV paste |
-| `MarkdownIslandInput.test.tsx` | 20 | Splitting at tables, splicing, whole-value selections, focus and keys, `maxLength`, ref |
-| `MarkdownTableEditor.test.tsx` | 17 | Live cell, escaping, Enter and Tab, paste, actions, selection, accessibility |
-| `MarkdownTextInput.test.tsx` | 17 | Component rendering, toolbar interaction, `onCommand` hook |
+| `MarkdownEditor.test.tsx` | 40 | Modes, shared selection, commands, Enter continuation, toolbar highlighting, table grids |
+| `tableModel.test.ts` | 39 | Table model: grid parity with markdown-it by fuzz, cell and structural edits, TSV paste |
+| `MarkdownIslandInput.test.tsx` | 54 | Splitting at tables, splicing, whole-value selections, focus and keys, `maxLength`, ref |
+| `MarkdownTableEditor.test.tsx` | 29 | Live cell, escaping, Enter and Tab, paste, actions, selection, accessibility |
+| `MarkdownTextInput.test.tsx` | 24 | Component rendering, toolbar interaction, `onCommand` hook |
 | `sealIncompleteMarkdown.test.ts` | 16 | Fence detection: 3/4 backtick, tilde, language tags, mixed fences |
-| `MarkdownStyledTextInput.test.tsx` | 18 | Children equal the value, styles per key, palettes, rejection recovery, refs, use as `inputComponent` |
-| `editorShortcuts.test.ts` | 11 | Typing shortcuts and continuation rules |
+| `MarkdownStyledTextInput.test.tsx` | 19 | Children equal the value, styles per key, palettes, rejection recovery, refs, use as `inputComponent` |
+| `editorShortcuts.test.ts` | 39 | Typing shortcuts and continuation rules |
 | `MarkdownStream.test.tsx` | 8 | Render, cursor show/hide, streaming seal, custom props |
 | `Markdown.test.tsx` | 5 | Renderer smoke tests |
 | `accessibility.test.tsx` | 4 | Accessibility of rendered output |
@@ -171,4 +173,7 @@ No React, no native event details. Easy to test, easy to extend.
 ### Toggle detection
 
 Commands detect whether the selection is already wrapped and unwrap instead of double-wrapping.
-Implemented for: bold, italic, strikethrough, inline-code, code-block, headings.
+Implemented for: bold, italic, strikethrough, inline-code, code-block, headings, lists, blockquote.
+
+In rich mode a format button works on the parsed spans (`toggleInlineFormat`), so it also takes a
+format off nested or multi-line text and extends one that the selection has only in part.
