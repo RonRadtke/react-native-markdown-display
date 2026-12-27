@@ -33,6 +33,25 @@ yarn add @ronradtke/react-native-markdown-display
 npm install @ronradtke/react-native-markdown-display
 ```
 
+### Icon font
+
+The input and composer toolbars and the copy button of code blocks draw icons from `@react-native-vector-icons/material-design-icons`. React Native links fonts only of packages your app depends on directly, so add it to your app too. Without it the buttons show empty boxes.
+
+```sh
+npm install @react-native-vector-icons/material-design-icons
+```
+
+On iOS also list the font in `Info.plist`, then run `pod install`:
+
+```xml
+<key>UIAppFonts</key>
+<array>
+    <string>MaterialDesignIcons.ttf</string>
+</array>
+```
+
+An app that only renders markdown and does not pass `onCopyCode` does not need the font.
+
 ## 🚀 Quick Start
 
 ### 👁️ Viewer

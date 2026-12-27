@@ -132,14 +132,14 @@ describe('applyBlockFormat', () => {
     test('adds heading-one prefix to a line', () => {
         expect(applyBlockFormat('Title', {start: 0, end: 5}, 'heading-one')).toEqual({
             value: '# Title',
-            selection: {start: 0, end: 7},
+            selection: {start: 2, end: 7},
         });
     });
 
     test('adds heading-three prefix to a line', () => {
         expect(applyBlockFormat('Title', {start: 0, end: 5}, 'heading-three')).toEqual({
             value: '### Title',
-            selection: {start: 0, end: 9},
+            selection: {start: 4, end: 9},
         });
     });
 
@@ -148,7 +148,7 @@ describe('applyBlockFormat', () => {
             applyBlockFormat('first line\nsecond line', {start: 0, end: 21}, 'heading-two'),
         ).toEqual({
             value: '## first line\n## second line',
-            selection: {start: 0, end: 28},
+            selection: {start: 3, end: 27},
         });
     });
 
@@ -162,7 +162,7 @@ describe('applyBlockFormat', () => {
     test('adds bullet-list prefix to a line', () => {
         expect(applyBlockFormat('item', {start: 0, end: 4}, 'bullet-list')).toEqual({
             value: '- item',
-            selection: {start: 0, end: 6},
+            selection: {start: 2, end: 6},
         });
     });
 
@@ -176,7 +176,7 @@ describe('applyBlockFormat', () => {
     test('adds blockquote prefix to a line', () => {
         expect(applyBlockFormat('text', {start: 0, end: 4}, 'blockquote')).toEqual({
             value: '> text',
-            selection: {start: 0, end: 6},
+            selection: {start: 2, end: 6},
         });
     });
 
@@ -264,10 +264,10 @@ describe('applyTableFormat', () => {
         );
     });
 
-    test('inserts a table at the current cursor position', () => {
+    test('inserts a table above the line the cursor starts', () => {
         expect(applyTableFormat('before\nafter', {start: 7, end: 7}, {columns: 1, rows: 1})).toEqual({
-            value: 'before\n| Column 1 |\n| --- |\n| Value |after',
-            selection: {start: 7, end: 37},
+            value: 'before\n\n| Column 1 |\n| --- |\n| Value |\n\nafter',
+            selection: {start: 10, end: 18},
         });
     });
 
@@ -354,5 +354,122 @@ describe('applyToolbarAction', () => {
             prefix: '__',
         });
         expect(result.value).toBe('__bar__');
+    });
+});
+
+/** Runs a command on a text with the selection marked by [ ] (or | for a caret) and marks the result the same way. */
+const run = (marked: string, command: (value: string, selection: {end: number; start: number}) => {selection: {end: number; start: number}; value: string}): string => {
+    const caret = marked.indexOf('|');
+    const start = caret === -1 ? marked.indexOf('[') : caret;
+    const end = caret === -1 ? marked.indexOf(']') - 1 : caret;
+    const value = caret === -1 ? marked.replace('[', '').replace(']', '') : marked.replace('|', '');
+    const result = command(value, {start, end});
+    const {selection} = result;
+
+    return selection.start === selection.end ? `${result.value.slice(0, selection.start)}|${result.value.slice(selection.start)}` : `${result.value.slice(0, selection.start)}[${result.value.slice(selection.start, selection.end)}]${result.value.slice(selection.end)}`;
+};
+const block = (marked: string, format: Parameters<typeof applyBlockFormat>[2]): string => run(marked, (value, selection) => applyBlockFormat(value, selection, format));
+const inline = (marked: string, format: Parameters<typeof applyInlineFormat>[2]): string => run(marked, (value, selection) => applyInlineFormat(value, selection, format));
+
+describe('block commands keep the caret in the text', () => {
+    test.each([
+        ['an empty line', '|', 'bullet-list', '- |'],
+        ['the end of a line', 'My title|', 'heading-one', '# My title|'],
+        ['the middle of a word', 'one\ntw|o\nthree', 'blockquote', 'one\n> tw|o\nthree'],
+        ['the start of a line', '|item', 'ordered-list', '1. |item'],
+        ['a caret inside a removed marker', '#|# Title', 'heading-two', '|Title'],
+        ['a caret behind a removed marker', '- a|b', 'bullet-list', 'a|b'],
+        ['an empty line before other text', '|\nfoo', 'bullet-list', '- |\nfoo'],
+        ['a selection over two lines', 'o[ne\ntw]o', 'bullet-list', '- o[ne\n- tw]o'],
+    ] as const)('%s', (_name, marked, format, expected) => {
+        expect(block(marked, format)).toBe(expected);
+    });
+});
+
+describe('block commands replace a marker instead of stacking another', () => {
+    test.each([
+        ['# Title|', 'heading-two', '## Title|'],
+        ['1. a|', 'bullet-list', '- a|'],
+        ['* a|', 'ordered-list', '1. a|'],
+        ['# Title|', 'bullet-list', '- Title|'],
+        ['* a|', 'bullet-list', 'a|'],
+        ['2) a|', 'ordered-list', 'a|'],
+        ['  - nested|', 'ordered-list', '  1. nested|'],
+        ['  - nested|', 'bullet-list', '  nested|'],
+        ['> quoted|', 'bullet-list', '> - quoted|'],
+        ['- a|', 'blockquote', '> - a|'],
+    ] as const)('%s with %s', (marked, format, expected) => {
+        expect(block(marked, format)).toBe(expected);
+    });
+
+    test('a mixed selection gets the format on every line instead of toggling each', () => {
+        expect(block('[- a\nb]', 'bullet-list')).toBe('- [a\n- b]');
+    });
+
+    test('blank lines between list items stay blank, and numbering skips them', () => {
+        expect(block('[a\n\nb]', 'ordered-list')).toBe('1. [a\n\n2. b]');
+        expect(block('[a\n\nb]', 'blockquote')).toBe('> [a\n> \n> b]');
+    });
+});
+
+describe('code blocks and tables stand on their own lines', () => {
+    test.each([
+        ['at the end of a line', 'Hello|\n\nMore\n\n- list', 'Hello\n```\n[\n]\n```\n\nMore\n\n- list'],
+        ['inside a word', 'Hel|lo\nnext', 'Hello\n```\n[\n]\n```\nnext'],
+        ['at the start of a line', 'one\n|two', 'one\n```\n[\n]\n```\ntwo'],
+        ['on an empty line', 'one\n|\ntwo', 'one\n```\n[\n]\n```\ntwo'],
+        ['around a part of a line', 'keep [this] text', 'keep \n```\n[this]\n```\n text'],
+        ['around text that holds a fence', '[x\n```\na\n```]', '````\n[x\n```\na\n```]\n````'],
+    ])('code block %s', (_name, marked, expected) => {
+        expect(block(marked, 'code-block')).toBe(expected);
+    });
+
+    test.each([
+        ['with the caret in the code', '```js\nconst a|;\n```\nafter', 'const a|;\nafter'],
+        ['with the caret on the opening line', 'x\n```|\na\n```', 'x\n|a'],
+        ['without a closing fence', '```\na|', 'a|'],
+        ['with tildes', '~~~\na|\n~~~', 'a|'],
+        ['with the whole block selected', 'x\n[```\na\n```]', 'x\n[a]'],
+    ])('code block toggles off %s', (_name, marked, expected) => {
+        expect(block(marked, 'code-block')).toBe(expected);
+    });
+
+    const table = '| [Column 1] |\n| --- |\n| Value |';
+
+    test.each([
+        ['at the end of a line', 'Hello|', `Hello\n\n${table}`],
+        ['keeping the selected text', 'keep [this] text', `keep this text\n\n${table}`],
+        ['between paragraphs', 'a|\n\nb', `a\n\n${table}\n\nb`],
+        ['directly above text', 'a\n|\nb', `a\n\n${table}\n\nb`],
+        ['into an empty text', '|', table],
+    ])('table %s', (_name, marked, expected) => {
+        expect(run(marked, (value, selection) => applyTableFormat(value, selection, {columns: 1, rows: 1}))).toBe(expected);
+    });
+});
+
+describe('link command', () => {
+    test('selects the url also when the text contains it', () => {
+        const {selection, value} = applyLinkFormat('https://a.b', {start: 0, end: 11});
+
+        expect(value).toBe('[https://a.b](https://)');
+        expect(value.slice(selection.start - 1, selection.end)).toBe('(https://');
+    });
+});
+
+describe('inline commands', () => {
+    test.each([
+        ['keeps spaces outside the markers', 'a[ word ]b', 'bold', 'a **[word]** b'],
+        ['unwraps a selection that includes the markers', 'a [**bold**] b', 'bold', 'a [bold] b'],
+        ['unwraps the other bold marker', 'a __[bold]__ b', 'bold', 'a [bold] b'],
+        ['unwraps the other italic marker', 'a *[it]* b', 'italic', 'a [it] b'],
+        ['does not take bold for italic', 'a **[bold]** b', 'italic', 'a **_[bold]_** b'],
+        ['takes italic out of bold italic', 'a ***[both]*** b', 'italic', 'a **[both]** b'],
+        ['takes bold out of bold italic', 'a ***[both]*** b', 'bold', 'a *[both]* b'],
+        ['does not unwrap across two bold parts', '[**a** b **c**]', 'bold', '**[**a** b **c**]**'],
+        ['uses the marker that works inside a word', 'wo[rl]d', 'italic', 'wo*[rl]*d'],
+        ['does not take underscores of a name for italic', 'snake_[case]_name', 'italic', 'snake_*[case]*_name'],
+        ['wraps a selection of spaces only as it is', 'a[ ]b', 'inline-code', 'a`[ ]`b'],
+    ] as const)('%s', (_name, marked, format, expected) => {
+        expect(inline(marked, format)).toBe(expected);
     });
 });

@@ -528,4 +528,93 @@ describe('MarkdownTextInput', () => {
         expect(input().props.value).toBe('- item\n- ');
         expect(input().props.selection).toEqual({start: 9, end: 9});
     });
+
+    describe('typing after a command', () => {
+        /** A parent that commits every change, with the native input played by the test: text first, then the caret. */
+        const renderEditor = (initial: string, onEach: (value: string) => string = value => value) => {
+            let setText: (value: string) => void = () => undefined;
+            const Parent = (): React.JSX.Element => {
+                const [value, setValue] = React.useState(initial);
+                setText = setValue;
+
+                return <MarkdownTextInput onChangeText={next => setValue(onEach(next))} toolbarItems={[{accessibilityLabel: 'List', command: 'bullet-list', label: 'List'}, {accessibilityLabel: 'Title', command: 'heading-one', label: 'Title'}, {command: 'bold', label: 'Bold'}]} value={value} />;
+            };
+            let tree: renderer.ReactTestRenderer | undefined;
+
+            renderer.act(() => {
+                tree = renderer.create(<Parent />);
+            });
+
+            const input = () => tree!.root.findByType(TextInput).props;
+            const select = (start: number, end = start): void => renderer.act(() => input().onSelectionChange({nativeEvent: {selection: {start, end}}}));
+
+            return {
+                input,
+                press: async (label: string) => {
+                    const button = tree!.root.findAll(node => node.props.accessibilityLabel === label && typeof node.props.onPress === 'function')[0]!;
+
+                    await renderer.act(async () => {
+                        button.props.onPress();
+                    });
+                },
+                select,
+                setText: (value: string): void => renderer.act(() => setText(value)),
+                type: (text: string): void => {
+                    for (const character of text) {
+                        const {selection, value} = input();
+
+                        renderer.act(() => input().onChangeText(value.slice(0, selection.start) + character + value.slice(selection.end)));
+                        select(selection.start + 1);
+                    }
+                },
+            };
+        };
+
+        test('a list button on an empty line keeps its marker', async () => {
+            const editor = renderEditor('');
+
+            await editor.press('List');
+            editor.type('milk');
+
+            expect(editor.input().value).toBe('- milk');
+        });
+
+        test('a heading button keeps the title', async () => {
+            const editor = renderEditor('My title');
+
+            await editor.press('Title');
+            editor.type('!');
+
+            expect(editor.input().value).toBe('# My title!');
+        });
+
+        test('the caret follows the next text when the parent clears the value right after a command', async () => {
+            const editor = renderEditor('hello');
+
+            editor.select(0, 5);
+            await editor.press('Bold');
+            editor.setText('');
+            editor.type('good morning');
+
+            expect(editor.input().value).toBe('good morning');
+        });
+
+        test('the caret still moves when the parent rejects a command', async () => {
+            const editor = renderEditor('abc', () => 'abc');
+
+            await editor.press('Title');
+            editor.select(1);
+
+            expect(editor.input().selection).toEqual({start: 1, end: 1});
+        });
+
+        test('the caret follows when the parent changes the result of a command', async () => {
+            const editor = renderEditor('ab', value => value.slice(0, 4));
+
+            await editor.press('Title');
+            editor.select(1);
+
+            expect(editor.input().selection).toEqual({start: 1, end: 1});
+        });
+    });
 });

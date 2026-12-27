@@ -39,40 +39,42 @@ const getToolbarButtonKey = (item: MarkdownToolbarButtonItem, index: number): st
 
 const renderToolbarLabel = (label: MarkdownToolbarItem['label']): React.ReactNode => (typeof label === 'string' || typeof label === 'number' ? <Text style={styles.toolbarButtonText}>{label}</Text> : <View style={styles.toolbarButtonContent}>{label}</View>);
 
+/** Set by a command or shortcut: caret events the native input still sends for the old text must not replace the caret the result asks for. */
+interface PendingCaret {
+    /** Ignored until the parent replaces `value`. */
+    echoes: readonly MarkdownSelection[];
+    /** Caret of the raw Enter a shortcut replaced; its event can also arrive after the new text and is dropped once. */
+    rawCaret?: number;
+    value: string;
+}
+
 const MarkdownTextInput = React.forwardRef<TextInput, MarkdownTextInputProps>(function MarkdownTextInput({onChangeText, onCommand, onSelectionChange, inputComponent: InputComponent, selection, style, toolbarItems = DEFAULT_TEXT_INPUT_TOOLBAR_ITEMS, compactMaxHeight, enableShortcuts = true, multiline = true, numberOfLines, resolveCommandPayload, value, ...textInputProps}, ref) {
     const [internalSelection, setInternalSelection] = useState(() => normalizeSelection(value, selection));
     const [contentHeight, setContentHeight] = useState<number | null>(null);
     const [openMenuIndex, setOpenMenuIndex] = useState<number | null>(null);
-    const pendingSelectionValueRef = useRef<string | null>(null);
-    // A shortcut replaces the raw Enter keystroke; a late native caret event for that keystroke is dropped once.
-    const staleSelectionRef = useRef<MarkdownSelection | null>(null);
+    const pendingCaretRef = useRef<PendingCaret | null>(null);
 
     const normalizedSelection = useMemo(() => normalizeSelection(value, selection ?? internalSelection), [internalSelection, selection, value]);
     const disabled = textInputProps.editable === false || textInputProps.readOnly === true;
     const latest = useCommittedValue({disabled, normalizedSelection, onChangeText, onCommand, resolveCommandPayload, selection, value});
 
     const handleSelectionChange = (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>): void => {
-        const stale = staleSelectionRef.current;
+        const pending = pendingCaretRef.current;
+        const next = event.nativeEvent.selection;
 
-        staleSelectionRef.current = null;
-
-        if (stale && stale.start === event.nativeEvent.selection.start && stale.end === event.nativeEvent.selection.end) {
-            return;
-        }
-
-        const pendingSelectionValue = pendingSelectionValueRef.current;
-
-        if (pendingSelectionValue && pendingSelectionValue !== value) {
+        if (pending?.value === value && pending.echoes.some(echo => echo.start === next.start && echo.end === next.end)) {
             onSelectionChange?.(event);
             return;
         }
 
-        if (pendingSelectionValue === value) {
-            pendingSelectionValueRef.current = null;
+        pendingCaretRef.current = null;
+
+        if (pending?.rawCaret === next.start && next.start === next.end) {
+            return;
         }
 
         if (!selection) {
-            setInternalSelection(event.nativeEvent.selection);
+            setInternalSelection(next);
         }
 
         onSelectionChange?.(event);
@@ -97,7 +99,7 @@ const MarkdownTextInput = React.forwardRef<TextInput, MarkdownTextInputProps>(fu
         const result = executeCommand(current.value, current.normalizedSelection, payload);
 
         if (!current.selection) {
-            pendingSelectionValueRef.current = result.value;
+            pendingCaretRef.current = {echoes: [current.normalizedSelection, normalizeSelection(current.value, result.selection)], value: current.value};
             setInternalSelection(result.selection);
         }
 
@@ -120,7 +122,7 @@ const MarkdownTextInput = React.forwardRef<TextInput, MarkdownTextInputProps>(fu
         const result = applyToolbarAction(current.value, current.normalizedSelection, item.action);
 
         if (!current.selection) {
-            pendingSelectionValueRef.current = result.value;
+            pendingCaretRef.current = {echoes: [current.normalizedSelection, normalizeSelection(current.value, result.selection)], value: current.value};
             setInternalSelection(result.selection);
         }
 
@@ -141,10 +143,9 @@ const MarkdownTextInput = React.forwardRef<TextInput, MarkdownTextInputProps>(fu
             if (shortcutResult) {
                 const rawCaret = normalizedSelection.start + 1;
 
-                staleSelectionRef.current = {end: rawCaret, start: rawCaret};
+                pendingCaretRef.current = {echoes: [{start: rawCaret, end: rawCaret}, normalizeSelection(value, shortcutResult.selection)], rawCaret, value};
 
                 if (!selection) {
-                    pendingSelectionValueRef.current = shortcutResult.value;
                     setInternalSelection(shortcutResult.selection);
                 }
 
@@ -153,7 +154,7 @@ const MarkdownTextInput = React.forwardRef<TextInput, MarkdownTextInputProps>(fu
             }
         }
 
-        staleSelectionRef.current = null;
+        pendingCaretRef.current = null;
         onChangeText(nextValue);
     };
 

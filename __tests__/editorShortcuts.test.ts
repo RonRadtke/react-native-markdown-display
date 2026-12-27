@@ -135,3 +135,47 @@ describe('editor shortcut utilities', () => {
         ).toBeNull();
     });
 });
+
+/** Presses Enter at the | in a text; returns the text the editor should show, or 'newline' when Enter is left alone. */
+const enter = (marked: string): string => {
+    const cursor = marked.indexOf('|');
+    const previousValue = marked.replace('|', '');
+    const result = applyMarkdownShortcut({nextValue: `${previousValue.slice(0, cursor)}\n${previousValue.slice(cursor)}`, previousSelection: {start: cursor, end: cursor}, previousValue});
+
+    return result ? `${result.value.slice(0, result.selection.start)}|${result.value.slice(result.selection.start)}` : 'newline';
+};
+
+describe('Enter in lists and quotes', () => {
+    test.each([
+        ['continues a nested item', '- a\n  - nested|', '- a\n  - nested\n  - |'],
+        ['continues a list numbered with a parenthesis', '1) a|', '1) a\n2) |'],
+        ['continues a list inside a quote', '> - a|', '> - a\n> - |'],
+        ['continues a nested quote', '> > a|', '> > a\n> > |'],
+        ['continues a quote without a space', '>a|', '>a\n> |'],
+        ['continues a task with an open box', '- [x] done|', '- [x] done\n- [ ] |'],
+        ['splits an item at the caret', '- ab|cd', '- ab\n- |cd'],
+        ['adds an item above when the caret is before the text', '- |a', '- \n- |a'],
+        ['works with Windows line endings', '- a|\r\n- b', '- a\n- |\r\n- b'],
+        ['leaves an empty nested item', '- a\n  - |', '- a\n\n|'],
+        ['leaves an empty item in a quote, then the quote', '> - |', '> |'],
+        ['leaves an empty task', '- [ ] |', '\n|'],
+    ])('%s', (_name, marked, expected) => {
+        expect(enter(marked)).toBe(expected);
+    });
+
+    test.each([
+        ['inside a code block', '```\n- a|\n```'],
+        ['inside an unclosed code block', '```\n- a|'],
+        ['inside a tilde code block', '~~~\n> a|\n~~~'],
+        ['after a rule', '* * *|'],
+        ['after a rule of dashes', '- - -|'],
+        ['with the caret in the marker', '-| a'],
+        ['after plain text', 'a - b|'],
+    ])('leaves Enter alone %s', (_name, marked) => {
+        expect(enter(marked)).toBe('newline');
+    });
+
+    test('continues a list after a closed code block', () => {
+        expect(enter('```\ncode\n```\n- a|')).toBe('```\ncode\n```\n- a\n- |');
+    });
+});
