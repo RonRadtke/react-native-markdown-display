@@ -69,7 +69,7 @@ This library serves a dual role in an AI chat interface (similar to Claude or Ch
 | `MarkdownEditor.test.tsx` | 48 | Modes, shared selection, commands, Enter continuation, toolbar highlighting, table grids |
 | `tableModel.test.ts` | 39 | Table model: grid parity with markdown-it by fuzz, cell and structural edits, TSV paste |
 | `MarkdownIslandInput.test.tsx` | 58 | Splitting at tables, splicing, whole-value selections, focus and keys, `maxLength`, ref |
-| `MarkdownTableEditor.test.tsx` | 30 | Live cell, escaping, Enter and Tab, paste, actions, selection, accessibility |
+| `MarkdownTableEditor.test.tsx` | 36 | Live cell, escaping, Enter and Tab, paste, actions, selection, accessibility |
 | `MarkdownTextInput.test.tsx` | 32 | Component rendering, toolbar interaction, `onCommand` hook, format buttons in every input |
 | `sealIncompleteMarkdown.test.ts` | 16 | Fence detection: 3/4 backtick, tilde, language tags, mixed fences |
 | `MarkdownStyledTextInput.test.tsx` | 19 | Children equal the value, styles per key, palettes, rejection recovery, refs, use as `inputComponent` |

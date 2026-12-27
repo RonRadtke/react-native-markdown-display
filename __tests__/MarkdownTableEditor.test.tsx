@@ -347,6 +347,41 @@ describe('MarkdownTableEditor', () => {
         expect(changes).toHaveLength(1);
     });
 
+    test.each([
+        ['Remove row', 'Remove row', '| A | B |\n|---|---|'],
+        ['Remove row', 'Add row', '| A | B |\n|---|---|\n|  |  |'],
+        ['Remove column', 'Remove column', '| A |\n|---|\n| 1 |'],
+        ['Remove column', 'Add column', '| A |  |\n|---| --- |\n| 1 |'],
+        ['Remove column', 'Change column alignment', '| A |\n|:---|\n| 1 |'],
+    ])('two taps handled before the grid renders: %s, %s', (first, second, expected) => {
+        const {tree, value} = renderEditor({}, '| A | B |\n|---|---|\n| 1 | 2 |');
+
+        press(cell(tree, 2, 2));
+
+        const buttons = [action(tree, first), action(tree, second)];
+
+        renderer.act(() => buttons.forEach(button => button.props.onPress()));
+        expect(value()).toBe(expected);
+    });
+
+    test('a text the cell of a removed row still sends does not reach the next row', () => {
+        const {tree, value} = renderEditor({}, '| A |\n|---|\n| 1 |\n| 2 |');
+
+        press(cell(tree, 2, 1));
+
+        const live = input(tree);
+        const button = action(tree, 'Remove row');
+
+        renderer.act(() => {
+            button.props.onPress();
+            live.props.onChangeText('1x');
+        });
+        expect(value()).toBe('| A |\n|---|\n| 2 |');
+
+        type(tree, '2y');
+        expect(value()).toBe('| A |\n|---|\n| 2y |');
+    });
+
     test('the action buttons are at least 44 high', () => {
         const {tree} = renderEditor({onEditAsMarkdown: jest.fn()});
         const buttons = tree.root.findAll(node => node.props.accessibilityRole === 'button' && typeof node.props.onPress === 'function');

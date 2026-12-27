@@ -316,6 +316,8 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
     const sentText = useRef<{column: number; row: number; text: string} | null>(null);
     /** A caret of the live cell that is not reported yet: the render does that, or the blur if it comes first. */
     const sentCaret = useRef<{event: MarkdownSelectionChangeEvent; selection: MarkdownSelection; text: string} | null>(null);
+    /** Whether a button removed the row or column of the live cell since the last render: what its input still sends belongs to no cell. */
+    const isCellRemoved = useRef(false);
     /** Ends what `sentValue` says also when the parent ignores it and does not render. */
     const [, render] = useReducer((count: number) => count + 1, 0);
 
@@ -324,6 +326,7 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
         sentValue.current = null;
         sentText.current = null;
         sentCaret.current = null;
+        isCellRemoved.current = false;
     });
 
     const handlers = useMemo<GridHandlers>(() => {
@@ -398,6 +401,10 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
                 currentProps.onBlur?.(event);
             },
             changeText: (cell, text) => {
+                if (isCellRemoved.current) {
+                    return;
+                }
+
                 const {options: currentOptions, props: currentProps, table: currentTable} = current();
                 // Only what the change inserted counts: the cell's own text may hold a tab.
                 const before = textOf(cell);
@@ -458,17 +465,21 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
             run: (action, row, column) => {
                 const {options: currentOptions, props: currentProps, table: currentTable} = current();
                 const source = currentProps.value;
+                const columns = currentTable.alignments.length;
+                const rows = currentTable.rows.length;
+                // A second tap can arrive before the buttons know that the first one removed the selected row or column. As without a selected cell, they then go to the last one.
+                const lastColumn = Math.min(column, columns - 1);
 
                 if (action === 'add-row') {
-                    commit(addTableRow(source, currentTable, row + 1, currentOptions));
+                    commit(addTableRow(source, currentTable, Math.min(row + 1, rows), currentOptions));
                 } else if (action === 'add-column') {
-                    commit(addTableColumn(source, currentTable, column + 1, null, currentOptions));
+                    commit(addTableColumn(source, currentTable, lastColumn + 1, null, currentOptions));
                 } else if (action === 'remove-row') {
-                    commit(removeTableRow(source, currentTable, row, currentOptions));
+                    isCellRemoved.current = (row < rows && commit(removeTableRow(source, currentTable, row, currentOptions))) || isCellRemoved.current;
                 } else if (action === 'remove-column') {
-                    commit(removeTableColumn(source, currentTable, column, currentOptions));
+                    isCellRemoved.current = (column < columns && columns > 1 && commit(removeTableColumn(source, currentTable, column, currentOptions))) || isCellRemoved.current;
                 } else if (action === 'align') {
-                    commit(setTableAlignment(source, currentTable, column, nextAlignment(currentTable.alignments[column] ?? null), currentOptions));
+                    commit(setTableAlignment(source, currentTable, lastColumn, nextAlignment(currentTable.alignments[lastColumn] ?? null), currentOptions));
                 } else {
                     currentProps.onEditAsMarkdown?.(cellAt(currentTable, row, column)?.start ?? currentTable.rows[row]?.start ?? currentTable.start);
                 }
