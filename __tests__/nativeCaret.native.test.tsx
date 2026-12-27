@@ -716,6 +716,27 @@ describe.each(Platform.OS === 'ios' ? (['before the focus'] as const) : (['befor
         expect(device.value()).toMatch(/\| E \| f?(our)?\*\*text\*\*(our)? \|/);
     });
 
+    test.each([
+        ['behind', 5, ['Bold'], 'Hello**X**'],
+        ['inside', 3, ['Bold'], 'Hel**X**lo'],
+        ['inside', 3, ['Bold', 'Bold'], 'HelXlo'],
+    ])('selects the placeholder of a command %s the text of a cell (%i, %j)', async (_label, offset, commands, expected) => {
+        const device = createDevice(value.replace('C', 'Hello'), {caretEvent, isSplit: true, tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        device.select(offset, offset);
+
+        for (const command of commands) {
+            wait();
+            await device.press(command);
+        }
+
+        wait();
+        device.type('X');
+
+        expect(device.value()).toBe(value.replace('C', expected));
+    });
+
     test('puts a command into the cell also where the caret was before the text in front became shorter', async () => {
         const device = createDevice(`Hello\n\n${TABLE}`, {caretEvent, tableEditing: 'grid', toolbarItems: [{accessibilityLabel: 'Mark', action: {markdown: '§', type: 'insert'}, label: 'Mark'}]});
 

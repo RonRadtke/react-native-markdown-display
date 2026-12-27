@@ -13,6 +13,8 @@ import type {MarkdownInputInstance, MarkdownSelection, MarkdownSelectionChangeEv
 
 interface ActiveCell {
     column: number;
+    /** The selections Android may report when the parent replaces the text, before it applies the selection that came with it. */
+    echoes: readonly MarkdownSelection[];
     /** The last event of the input that had a caret. */
     event: MarkdownSelectionChangeEvent | null;
     /** Whether the parent knows `selection`. That waits for the render: a typed text and its caret arrive together, before the value shows where the cell is. */
@@ -109,6 +111,19 @@ const textOffset = (cell: MarkdownTableCell, text: string, offset: number): numb
     }
 
     return caret;
+};
+
+/** Where Android moves the selection of a cell input whose text is replaced: to the same part of the text (see `SpannableStringBuilder.replace`), a caret also to the same distance to the end. */
+const movedSelections = ({selection, text}: ActiveCell, next: string): MarkdownSelection[] => {
+    if (Platform.OS !== 'android' || !selection || text.length === 0) {
+        return [];
+    }
+
+    const {end, start} = selection;
+    const move = (offset: number): number => Math.trunc((offset * next.length) / text.length);
+    const fromEnd = next.length - text.length + end;
+
+    return [{end: move(end), start: move(start)}, ...(start === end ? [{end: fromEnd, start: fromEnd}] : [])];
 };
 
 /** The styled runs of a cell, cut from its row's line in the core's editor model. */
@@ -355,7 +370,7 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
         const textOf = (cell: ActiveCell): string => (sentText.current?.row === cell.row && sentText.current.column === cell.column ? sentText.current.text : cell.text);
         /** Applies what the input of a cell sent, unless that cell was left in the meantime. */
         const updateCell = (cell: ActiveCell, change: (currentCell: ActiveCell) => Partial<ActiveCell>): void => setActive(currentCell => (currentCell && currentCell.row === cell.row && currentCell.column === cell.column ? {...currentCell, ...change(currentCell)} : currentCell));
-        const select = (row: number, column: number): void => setActive({column, event: null, isReported: true, live: true, reported: null, row, selection: null, text: cellAt(current().table, row, column)?.markdown ?? '', typed: null});
+        const select = (row: number, column: number): void => setActive({column, echoes: [], event: null, isReported: true, live: true, reported: null, row, selection: null, text: cellAt(current().table, row, column)?.markdown ?? '', typed: null});
 
         const moveDown = (row: number, column: number): void => {
             if (isCellRemoved.current) {
@@ -494,9 +509,17 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
             selectionChange: (cell, event) => {
                 const {end, start} = event.nativeEvent.selection;
                 const copy = toSelectionEvent(event, {end, start});
+                const {selection: wanted} = current().props;
+
+                // The selection of the old text, after a command that set another one: that one follows.
+                if (cell.echoes.some(echo => isSameSelection(echo, copy.nativeEvent.selection)) && wanted && !isSameSelection(wanted, cell.reported)) {
+                    updateCell(cell, () => ({echoes: []}));
+
+                    return;
+                }
 
                 sentCaret.current = {event: copy, selection: {end, start}, text: textOf(cell)};
-                updateCell(cell, ({typed}) => ({event: copy, isReported: false, selection: {end, start}, typed: typed && {...typed, selection: typed.selection ?? {end, start}}}));
+                updateCell(cell, ({typed}) => ({echoes: [], event: copy, isReported: false, selection: {end, start}, typed: typed && {...typed, selection: typed.selection ?? {end, start}}}));
             },
         };
     }, []);
@@ -507,9 +530,10 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
     } else if (active && table && toTableCellMarkdown(active.text) !== (cellAt(table, active.row, active.column)?.markdown ?? '')) {
         const source = cellAt(table, active.row, active.column)?.markdown ?? '';
         const typed = active.typed && toTableCellMarkdown(active.typed.text) === source ? active.typed : null;
+        const echoes = typed ? [] : movedSelections(active, source);
 
         // A parent that commits the typed text later: the input gets it back with its caret.
-        setActive({...active, ...(typed?.selection ? {isReported: false, selection: typed.selection} : null), text: typed?.text ?? source});
+        setActive({...active, echoes, ...(typed?.selection ? {isReported: false, selection: typed.selection} : null), text: typed?.text ?? source});
     } else if (active?.live && !editable) {
         // Locking the grid closes its live cell; still live when it is unlocked, the cell would mount an input that takes the focus.
         setActive({...active, live: false});
