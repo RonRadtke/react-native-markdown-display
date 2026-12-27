@@ -1,9 +1,10 @@
-import React, {useMemo, useRef, useState} from 'react';
+import React, {useContext, useMemo, useRef, useState} from 'react';
 import {Pressable, Text, TextInput, type TextInputProps, View} from 'react-native';
 
 import {applyToolbarAction} from '../commands/formatMarkdown';
 import {executeCommand} from '../commands/executeCommand';
 import {DEFAULT_TEXT_INPUT_TOOLBAR_ITEMS} from '../defaultToolbarItems';
+import {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
 import styles from './style';
 import {applyMarkdownShortcut} from '../utils/shortcuts';
 import {useCaret} from '../utils/useCaret';
@@ -53,7 +54,8 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
     const forwardedRef = typeof ref === 'function' ? setInputRef : inputRef;
     const {isRefocusing, restoreCaret} = useRefocusedCaret(inputRef, {...textInputProps, selection: normalizedSelection});
     const disabled = textInputProps.editable === false || textInputProps.readOnly === true;
-    const latest = useCommittedValue({disabled, normalizedSelection, onChangeText, onCommand, resolveCommandPayload, value});
+    const spanOptions = useContext(MarkdownStyledTextContext);
+    const latest = useCommittedValue({disabled, normalizedSelection, onChangeText, onCommand, resolveCommandPayload, spanOptions, value});
 
     const handleSelectionChange = (event: MarkdownSelectionChangeEvent): void => {
         if (!isRefocusing() && acceptCaret(event.nativeEvent.selection)) {
@@ -79,7 +81,7 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
         }
 
         const payload = resolvedPayload ?? {command};
-        const result = executeCommand(current.value, current.normalizedSelection, payload);
+        const result = executeCommand(current.value, current.normalizedSelection, payload, current.spanOptions);
 
         moveCaret(result, {selection: current.normalizedSelection, value: current.value});
         current.onChangeText(result.value);

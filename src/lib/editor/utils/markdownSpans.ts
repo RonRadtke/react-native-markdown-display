@@ -922,7 +922,7 @@ type Container = {kind: 'quote'} | {contentIndent: number; firstLine: number; ki
 
 type Leaf = {from: number; kind: 'paragraph' | 'code' | 'hr' | 'html' | 'other'; to: number} | {from: number; kind: 'heading'; level: number; setext: boolean; to: number} | {from: number; kind: 'fence'; markup: string; to: number} | {columns: number; from: number; kind: 'table'; to: number};
 
-interface Interval {
+export interface Interval {
     end: number;
     start: number;
 }
@@ -956,6 +956,8 @@ interface BlockResult {
     parsed: MarkdownParsedLine[];
     /** Spans in canonical block offsets, not clipped to lines. */
     spans: MarkdownSpan[];
+    /** The ranges read as inline markdown, in canonical block offsets. */
+    texts: Interval[];
 }
 
 const trimStart = (text: string, from: number, to: number): number => {
@@ -1410,7 +1412,7 @@ const buildParsedLines = (lines: readonly BlockLine[], kinds: readonly MarkdownL
     });
 };
 
-const parseTable = (columns: number, lines: readonly BlockLine[], context: BlockContext, spans: MarkdownSpan[]): void => {
+const parseTable = (columns: number, lines: readonly BlockLine[], context: BlockContext, spans: MarkdownSpan[], texts: Interval[]): void => {
     lines.forEach((line, index) => {
         if (index === 1) {
             return;
@@ -1442,6 +1444,7 @@ const parseTable = (columns: number, lines: readonly BlockLine[], context: Block
             }
 
             spans.push({contentEnd: cellEnd, contentStart: cellStart, end: cellEnd, start: cellStart, type: index === 0 ? 'table-header-cell' : 'table-cell'});
+            texts.push({end: cellEnd, start: cellStart});
             mapSpans(parseInlineSource(cell.src, context), source, spans);
         });
     });
@@ -1455,6 +1458,7 @@ const parseBlock = (leaf: BlockKind, lines: readonly BlockLine[], context: Block
     const kinds: MarkdownLineKind[] = new Array<MarkdownLineKind>(count).fill('paragraph');
     const levels: number[] = new Array<number>(count).fill(0);
     const spans: MarkdownSpan[] = [];
+    const texts: Interval[] = [];
     const lineEnd = (index: number): number => lines[index]!.offset + lines[index]!.text.length;
     const contentOf = (index: number): number => lines[index]!.offset + trimStart(lines[index]!.text, lines[index]!.prefix.end, lines[index]!.text.length);
 
@@ -1469,9 +1473,14 @@ const parseBlock = (leaf: BlockKind, lines: readonly BlockLine[], context: Block
         }
     } else {
         switch (leaf.kind) {
-            case 'paragraph':
-                parseParagraphLines(lines, context, spans);
+            case 'paragraph': {
+                const content = parseParagraphLines(lines, context, spans);
+
+                if (content) {
+                    texts.push(content);
+                }
                 break;
+            }
             case 'heading':
                 if (leaf.setext) {
                     const content = parseParagraphLines(lines.slice(0, -1), context, spans);
@@ -1481,6 +1490,7 @@ const parseBlock = (leaf: BlockKind, lines: readonly BlockLine[], context: Block
                     levels.fill(leaf.level);
 
                     if (content) {
+                        texts.push(content);
                         spans.push({contentEnd: content.end, contentStart: content.start, end: lineEnd(count - 1), level: leaf.level, start: content.start, type: 'heading'});
                     }
                 } else {
@@ -1491,6 +1501,7 @@ const parseBlock = (leaf: BlockKind, lines: readonly BlockLine[], context: Block
                     kinds[0] = 'heading';
                     levels[0] = leaf.level;
                     spans.push({contentEnd: line.offset + content.end, contentStart: line.offset + content.start, end: lineEnd(0), level: leaf.level, start: line.offset + content.hashesStart, type: 'heading'});
+                    texts.push({end: line.offset + content.end, start: line.offset + content.start});
                     appendRange(source, line.text, content.start, content.end, line.offset);
                     mapSpans(parseInlineSource(source.src, context), source, spans);
                 }
@@ -1532,7 +1543,7 @@ const parseBlock = (leaf: BlockKind, lines: readonly BlockLine[], context: Block
                 }
 
                 spans.push({contentEnd: lineEnd(count - 1), contentStart: contentOf(0), end: lineEnd(count - 1), start: contentOf(0), type: 'table'});
-                parseTable(leaf.columns, lines, context, spans);
+                parseTable(leaf.columns, lines, context, spans, texts);
                 break;
             default:
                 break;
@@ -1541,7 +1552,7 @@ const parseBlock = (leaf: BlockKind, lines: readonly BlockLine[], context: Block
 
     spans.sort((left, right) => left.start - right.start || right.end - left.end);
 
-    return {kinds, levels, lineOffsets: lines.map(line => line.offset), parsed: buildParsedLines(lines, kinds, levels, spans), spans};
+    return {kinds, levels, lineOffsets: lines.map(line => line.offset), parsed: buildParsedLines(lines, kinds, levels, spans), spans, texts};
 };
 
 /* ------------------------------------------------------------------------ */
@@ -1903,6 +1914,13 @@ export const buildMarkdownSpans = (source: string, options: MarkdownSpanOptions 
     spans.sort((left, right) => left.start - right.start || right.end - left.end);
 
     return spans;
+};
+
+/** The ranges of a source that markdown-it reads as inline markdown, in order: each paragraph, heading and table cell without its block markers. */
+export const buildInlineRanges = (source: string, options: MarkdownSpanOptions = {}): Interval[] => {
+    const {blocks, model} = buildInternalModel(source, options);
+
+    return blocks.flatMap(block => block.result.texts.map(({end, start}) => ({end: toAbsolute(model.lines, block, end), start: toAbsolute(model.lines, block, start)})));
 };
 
 const INLINE_COMMANDS: Partial<Record<MarkdownSpanType, MarkdownCommand>> = {bold: 'bold', 'inline-code': 'inline-code', italic: 'italic', strikethrough: 'strikethrough', underline: 'underline'};

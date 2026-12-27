@@ -1,8 +1,9 @@
+import MarkdownIt from 'markdown-it';
 import React from 'react';
 import renderer from 'react-test-renderer';
 import {Text, TextInput} from 'react-native';
 
-import {type MarkdownManagedTextInputProps, MarkdownTextInput} from '../src';
+import {MarkdownComposer, MarkdownEditor, type MarkdownManagedTextInputProps, MarkdownStyledTextContext, MarkdownStyledTextInput, MarkdownTextInput} from '../src';
 import type {MarkdownTextInputCommandPayload} from '../src';
 
 const renderInput = (props: React.ComponentProps<typeof MarkdownTextInput>): renderer.ReactTestRenderer => {
@@ -25,7 +26,7 @@ describe('MarkdownTextInput', () => {
         const button = tree.root.find((node) => node.props.accessibilityLabel === 'Bold' && typeof node.props.onPress === 'function');
         renderer.act(() => { button.props.onPress(); });
         renderer.act(() => {
-            tree.update(<MarkdownTextInput value="Hello!" selection={{start: 5, end: 6}} onChangeText={onChangeText} onCommand={onCommand} />);
+            tree.update(<MarkdownTextInput value="Hello you" selection={{start: 6, end: 9}} onChangeText={onChangeText} onCommand={onCommand} />);
         });
         await renderer.act(async () => {
             resolvePayload({command: 'bold'});
@@ -33,8 +34,8 @@ describe('MarkdownTextInput', () => {
         });
 
         expect(oldOnChangeText).not.toHaveBeenCalled();
-        expect(onChangeText).toHaveBeenCalledWith('Hello**!**');
-        expect(onCommand).toHaveBeenCalledWith({command: 'bold'}, {value: 'Hello**!**', selection: {start: 7, end: 8}});
+        expect(onChangeText).toHaveBeenCalledWith('Hello **you**');
+        expect(onCommand).toHaveBeenCalledWith({command: 'bold'}, {value: 'Hello **you**', selection: {start: 8, end: 11}});
     });
 
     test.each([{editable: false}, {readOnly: true}])('disables toolbar commands and actions with %s', async (props) => {
@@ -594,6 +595,68 @@ describe('MarkdownTextInput', () => {
 
         select(5);
         expect(input().props.selection).toEqual({start: 5, end: 5});
+    });
+
+    describe('format buttons', () => {
+        type InputProps = Pick<React.ComponentProps<typeof MarkdownTextInput>, 'onChangeText' | 'value'>;
+
+        /** Selects a text and presses buttons one after the other; returns the value. */
+        const pressAll = async (render: (props: InputProps) => React.JSX.Element, initial: string, selected: string, labels: readonly string[]): Promise<string> => {
+            let current = initial;
+            const Parent = (): React.JSX.Element => {
+                const [value, setValue] = React.useState(initial);
+
+                current = value;
+
+                return render({onChangeText: setValue, value});
+            };
+            let tree: renderer.ReactTestRenderer | undefined;
+
+            renderer.act(() => {
+                tree = renderer.create(<Parent />);
+            });
+
+            const start = initial.indexOf(selected);
+
+            renderer.act(() => tree!.root.findByType(TextInput).props.onSelectionChange({nativeEvent: {selection: {end: start + selected.length, start}}}));
+
+            for (const label of labels) {
+                await renderer.act(async () => {
+                    tree!.root.findAll(node => node.props.accessibilityLabel === label && typeof node.props.onPress === 'function')[0]!.props.onPress();
+                });
+            }
+
+            return current;
+        };
+
+        test.each<[string, (props: InputProps) => React.JSX.Element]>([
+            ['MarkdownTextInput', props => <MarkdownTextInput {...props} />],
+            ['MarkdownComposer with the rich input', props => <MarkdownComposer {...props} inputComponent={MarkdownStyledTextInput} />],
+            ['MarkdownEditor in rich mode', props => <MarkdownEditor {...props} />],
+            ['MarkdownEditor in plain mode', props => <MarkdownEditor {...props} mode="plaintext" />],
+        ])('%s takes a nested format off and keeps block markers in front', async (_name, render) => {
+            await expect(pressAll(render, 'say hello world', 'hello', ['Bold', 'Italic', 'Bold'])).resolves.toBe('say _hello_ world');
+            await expect(pressAll(render, '- one\n- two', '- one\n- two', ['Bold'])).resolves.toBe('- **one**\n- **two**');
+        });
+
+        test('read the text with the parser of MarkdownStyledTextContext', async () => {
+            const table = '| a |\n| - |';
+            const markdownit = new MarkdownIt().disable('table');
+
+            await expect(pressAll(props => <MarkdownTextInput {...props} />, table, table, ['Bold'])).resolves.toBe('| **a** |\n| - |');
+            await expect(
+                pressAll(
+                    props => (
+                        <MarkdownStyledTextContext.Provider value={{markdownit}}>
+                            <MarkdownTextInput {...props} />
+                        </MarkdownStyledTextContext.Provider>
+                    ),
+                    table,
+                    table,
+                    ['Bold'],
+                ),
+            ).resolves.toBe('**| a |\n| - |**');
+        });
     });
 
     describe('typing after a command', () => {

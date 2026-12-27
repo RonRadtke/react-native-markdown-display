@@ -1,20 +1,24 @@
 import {applyBlockFormat, applyInlineFormat, applyLinkFormat, applyTableFormat} from './formatMarkdown';
+import {toggleInlineFormat} from './toggleInlineFormat';
+import {normalizeSelection} from '../utils/selection';
 
 import type {MarkdownCommandResult, MarkdownSelection, MarkdownTextInputCommandPayload} from '../types';
+import type {MarkdownSpanOptions} from '../utils/markdownSpans';
 
 /**
- * Dispatch a markdown command to the matching pure transform. Shared by the
- * plain-text input and the WYSIWYG editor so command behaviour stays identical
- * across editing modes.
+ * Runs a markdown command on a value and its selection. `MarkdownTextInput`,
+ * `MarkdownComposer` and `MarkdownEditor` all run their buttons through it, so
+ * a button does the same in each of them and in both editing modes. The inline
+ * formats read the structure of the text; `options` name the parser for that.
  */
-export const executeCommand = (value: string, selection: MarkdownSelection | undefined, payload: MarkdownTextInputCommandPayload): MarkdownCommandResult => {
+export const executeCommand = (value: string, selection: MarkdownSelection | undefined, payload: MarkdownTextInputCommandPayload, options?: MarkdownSpanOptions): MarkdownCommandResult => {
     switch (payload.command) {
         case 'bold':
         case 'italic':
         case 'underline':
         case 'strikethrough':
         case 'inline-code':
-            return applyInlineFormat(value, selection, payload.command);
+            return toggleInlineFormat(value, normalizeSelection(value, selection), payload.command, options) ?? applyInlineFormat(value, selection, payload.command);
         case 'heading-one':
         case 'heading-two':
         case 'heading-three':
