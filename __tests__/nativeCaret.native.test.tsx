@@ -359,6 +359,18 @@ describe('events that arrive before React has rendered', () => {
         expect(device.value()).toBe(value.replace('C', 'CX'));
     });
 
+    test('Enter together with the removal of the last row adds no row', async () => {
+        const device = createDevice(`Intro\n\n${TABLE}\n| D | 3 |\n\nAfter`, {tableEditing: 'grid'});
+
+        await device.press('row 3, column 1');
+        device.batch(() => {
+            void device.press('Remove row');
+            device.submit();
+        });
+
+        expect(device.value()).toBe(value);
+    });
+
     test('typing quickly keeps the order of the characters', () => {
         const device = createDevice(value, {tableEditing: 'grid'});
 
@@ -651,6 +663,70 @@ describe.each(Platform.OS === 'ios' ? (['before the focus'] as const) : (['befor
         await device.press('Bold');
 
         expect(device.value()).toBe(`Hello\n\n${value.replace('After', 'AfterX**text**')}`);
+    });
+
+    test.each([
+        ['row 2, column 1', 'Remove row', '| E**text** | 4 |'],
+        ['row 1, column 1', 'Remove column', '| B**text** |'],
+    ])('takes the command in the cell that takes the place of %s after "%s"', async (cell, button, expected) => {
+        const device = createDevice('Intro\n\n| Name of it | B |\n| --- | --- |\n| Tomatoes | 2 |\n| E | 4 |\n| F | 5 |\n\nAfter', {caretEvent, tableEditing: 'grid'});
+
+        await device.press(cell);
+        wait();
+        await device.press(button);
+        wait();
+        await device.press('Bold');
+
+        expect(device.value()).toContain(expected);
+        expect(device.value()).toContain('| ---');
+        expect(device.value()).toContain('| 5 |');
+    });
+
+    test.each([
+        ['undid the text in front', false, (): string => `Intro\n\n${TABLE}\n| D | 3 |\n\nAfter`],
+        ['undid the text in front', true, (): string => `Intro\n\n${TABLE}\n| D | 3 |\n\nAfter`],
+        ['put text in front', false, (current: string): string => `Pre\n\n${current}`],
+        ['put text in front', true, (current: string): string => `Pre\n\n${current}`],
+    ])('takes the command in the same cell after the parent %s (late parent: %s)', async (_label, isLateParent, change) => {
+        const device = createDevice(`Intro\n\n${TABLE}\n| D | 3 |\n\nAfter`, {caretEvent, isLateParent, tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        device.type('typed');
+        wait();
+        await device.press('row 3, column 1');
+        wait();
+        device.edit(change);
+        wait();
+        await device.press('Bold');
+        wait();
+
+        expect(device.value()).toContain('\n| D**text** | 3 |\n\nAfter');
+    });
+
+    test('keeps the caret in the cell of a removed row when the parent commits the removal later', async () => {
+        const device = createDevice('| Name of it | Amount |\n| --- | --- |\n| Tomatoes | 2 |\n| E | four |\n| F | 5 |', {caretEvent, isLateParent: true, tableEditing: 'grid'});
+
+        await device.press('row 2, column 2');
+        wait();
+        await device.press('Remove row');
+        wait();
+        await device.press('Bold');
+        wait();
+
+        expect(device.value()).toMatch(/\| E \| f?(our)?\*\*text\*\*(our)? \|/);
+    });
+
+    test('puts a command into the cell also where the caret was before the text in front became shorter', async () => {
+        const device = createDevice(`Hello\n\n${TABLE}`, {caretEvent, tableEditing: 'grid', toolbarItems: [{accessibilityLabel: 'Mark', action: {markdown: '§', type: 'insert'}, label: 'Mark'}]});
+
+        await device.press('row 2, column 2');
+        wait();
+        device.edit(current => current.replace('Hello', 'Hell'));
+        wait();
+        await device.press('Mark');
+        device.type('X');
+
+        expect(device.value()).toBe(`Hell\n\n${TABLE.replace('2', '2§X')}`);
     });
 
     test('keeps its caret through another mode with autoFocus', () => {

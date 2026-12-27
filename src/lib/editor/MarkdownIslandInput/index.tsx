@@ -255,6 +255,19 @@ const splitValue = (value: string, islands: readonly IslandSegment[], focused: F
  */
 const pickIslands = ({islands}: TableIds, activeTable: number | null, focused: FocusedProse | null, selection: MarkdownSelection): IslandSegment[] => islands.filter(({end, id, start, table}) => (activeTable === id || table.rows.length * table.alignments.length <= MAX_GRID_CELLS) && (focused !== null || activeTable !== null || selection.end <= start || selection.start >= end));
 
+/** The cell of a grid that holds a selection, and where it starts in the whole value. */
+const findCell = ({offset, table}: IslandSegment, {end, start}: MarkdownSelection): {column: number; row: number; start: number} | null => {
+    const holds = (range: {end: number; start: number}): boolean => start >= offset + range.start && end <= offset + range.end;
+    const row = table.rows.findIndex(holds);
+    const column = table.rows[row]?.cells.findIndex(holds) ?? -1;
+    const cell = table.rows[row]?.cells[column];
+
+    return cell ? {column, row, start: offset + cell.start} : null;
+};
+
+/** Whether a selection is still the one of an input. One behind the end of a shorter value was moved to its end. */
+const isKept = (own: MarkdownSelection, {end, start}: MarkdownSelection, {length}: string): boolean => start === Math.min(own.start, length) && end === Math.min(own.end, length);
+
 /** The focused text input if the caret lies outside of it. */
 const findStrayInput = ({activeTable, focused, segments, selection}: EditorView): ProseSegment | undefined => (activeTable === null && focused !== null ? segments.find((segment): segment is ProseSegment => segment.kind === 'prose' && segment.key === focused.key && (selection.start < segment.innerStart || selection.start > segment.innerStart + segment.inner.length)) : undefined);
 
@@ -322,6 +335,10 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
     const caretEvent = useRef<MarkdownSelectionChangeEvent | null>(null);
     /** The last selection inside of the focused input, which a command may have set. */
     const ownSelection = useRef<MarkdownSelection | null>(null);
+    /** The grid cell with the caret, where it starts in the whole value, and the value and selection this is about. */
+    const caretCell = useRef<{column: number; id: number; row: number; selection: MarkdownSelection; start: number; value: string} | null>(null);
+    /** The value a grid edit replaces: until the parent commits the edit, the selection already belongs to the new text. */
+    const editedValue = useRef<string | null>(null);
     const identity = useMemo(() => (tableIds.value !== value || tableIds.head !== head || tableIds.tail !== tail ? carryIds(tableIds, value, head, tail) : tableIds), [head, tableIds, tail, value]);
 
     if (identity !== tableIds) {
@@ -571,8 +588,8 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
         const current = now();
         const input = findStrayInput(current);
         const {selection: known, value: text} = current;
-        // A selection the parent set elsewhere is not a caret left behind. One behind the end of a shorter value was moved to the end.
-        const isOwn = [caretEvent.current?.nativeEvent.selection, ownSelection.current].some(own => own && known.start === Math.min(own.start, text.length) && known.end === Math.min(own.end, text.length));
+        // A selection the parent set elsewhere is not a caret left behind.
+        const isOwn = [caretEvent.current?.nativeEvent.selection, ownSelection.current].some(own => own && isKept(own, known, text));
 
         if (input && isOwn && enteredKey.current === input.key && caretEvent.current) {
             const end = input.innerStart + input.inner.length;
@@ -597,6 +614,43 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
 
         return () => clearTimeout(timer);
     }, [isStray, returnCaret, value]);
+
+    // The input of a cell does not report its caret again when the parent changes the text: the caret stays at its place in that cell.
+    useEffect(() => {
+        // A later event comes with a render of its own.
+        if (latest.current !== view) {
+            return;
+        }
+
+        if (editedValue.current === value) {
+            caretCell.current = null;
+
+            return;
+        }
+
+        editedValue.current = null;
+
+        const grid = pendingCaret === null ? segments.find((segment): segment is IslandSegment => segment.kind === 'island' && segment.id === activeTable) : undefined;
+        const last = caretCell.current;
+        const cell = last && last.id === activeTable && last.value !== value && isKept(last.selection, selection, value) ? grid?.table.rows[last.row]?.cells[last.column] : undefined;
+
+        if (!grid || !last || !cell || !caretEvent.current) {
+            const found = grid && findCell(grid, selection);
+
+            caretCell.current = found ? {...found, id: grid.id, selection, value} : null;
+
+            return;
+        }
+
+        const follows = (offset: number): number => grid.offset + Math.min(cell.start + offset - last.start, cell.end);
+        const kept = {end: follows(last.selection.end), start: follows(last.selection.start)};
+
+        caretCell.current = {...last, selection: kept, start: grid.offset + cell.start, value};
+
+        if (kept.start !== selection.start || kept.end !== selection.end) {
+            reportSelection(caretEvent.current, kept, grid.id);
+        }
+    });
 
     if (!split) {
         const plainSelection: MarkdownSelection = pendingCaret === null ? selection : {end: pendingCaret, start: pendingCaret};
@@ -641,18 +695,18 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
     };
 
     /** Where an offset of the value is after a grid edit: behind the table it moves with the text, in a cell it keeps its place in that cell. */
-    const offsetAfterEdit = ({end, id, index, offset, part, table}: IslandSegment, text: string, at: number): number => {
+    const offsetAfterEdit = (grid: IslandSegment, text: string, at: number): number => {
+        const {end, id, index, offset, part, table} = grid;
         // Without outer pipes the last cell ends where the text after the table starts: the grid the user works in has the caret then.
-        const row = latest.current.activeTable === id ? table.rows.findIndex(entry => at >= offset + entry.start && at <= offset + entry.end) : -1;
-        const column = table.rows[row]?.cells.findIndex(entry => at >= offset + entry.start && at <= offset + entry.end) ?? -1;
-        const cell = table.rows[row]?.cells[column];
+        const found = latest.current.activeTable === id ? findCell(grid, {end: at, start: at}) : null;
+        const cell = found && table.rows[found.row]?.cells[found.column];
 
         if (!cell) {
             return at >= end ? at + text.length - part.value.length : at;
         }
 
-        // Typing changes nothing before its cell, and its input reports the caret itself.
-        const moved = text.startsWith(part.value.slice(0, cell.start)) ? undefined : findTables(text, options)[index]?.rows[row]?.cells[column];
+        // Typing changes nothing around its cell, and its input reports the caret itself.
+        const moved = text.startsWith(part.value.slice(0, cell.start)) && text.endsWith(part.value.slice(cell.end)) ? undefined : findTables(text, options)[index]?.rows[found.row]?.cells[found.column];
 
         return moved ? offset + Math.min(moved.start + at - offset - cell.start, moved.end) : at;
     };
@@ -668,6 +722,7 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
         if (fits(next)) {
             const text = next.slice(offset, next.length - (current.length - offset - part.value.length));
 
+            editedValue.current = value;
             update({focused: owner && {...owner, ...(part === ids.head ? {head: text.length} : {tail: text.length}), value: next}, value: next});
             onChangeText(next);
 

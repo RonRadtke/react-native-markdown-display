@@ -96,6 +96,8 @@ const sourceOffset = (table: MarkdownTable, row: number, column: number, text: s
     return cell.start + Math.min(length, cell.markdown.length);
 };
 
+const isSameSelection = (one: MarkdownSelection | null | undefined, other: MarkdownSelection | null): boolean => one?.start === other?.start && one?.end === other?.end;
+
 const sourceSelection = (table: MarkdownTable, {column, row}: ActiveCell, text: string, {end, start}: MarkdownSelection): MarkdownSelection => ({end: sourceOffset(table, row, column, text, end), start: sourceOffset(table, row, column, text, start)});
 
 /** Caret in the cell input for a source offset in the cell: the inverse of `sourceOffset`. */
@@ -356,6 +358,10 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
         const select = (row: number, column: number): void => setActive({column, event: null, isReported: true, live: true, reported: null, row, selection: null, text: cellAt(current().table, row, column)?.markdown ?? '', typed: null});
 
         const moveDown = (row: number, column: number): void => {
+            if (isCellRemoved.current) {
+                return;
+            }
+
             const {options: currentOptions, props: currentProps, table: currentTable} = current();
 
             if (row + 1 < currentTable.rows.length || commit(addTableRow(currentProps.value, currentTable, currentTable.rows.length, currentOptions))) {
@@ -510,15 +516,26 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
     }
 
     useLayoutEffect(() => {
-        if (!active?.selection || !active.event || active.isReported || !table) {
+        if (!active?.selection || !active.event || !table) {
             return;
         }
 
         const {column, event, row, selection: own, text, typed} = active;
         const reported = sourceSelection(table, active, text, own);
+
+        if (active.isReported) {
+            // The caret moved with its cell when the parent changed the text around it. A command may put it at the old offset later.
+            if (active.reported && isSameSelection(props.selection, reported) && !isSameSelection(active.reported, reported)) {
+                // eslint-disable-next-line react-hooks/set-state-in-effect -- keeps up with the selection of the parent
+                setActive({...active, reported});
+            }
+
+            return;
+        }
+
         const isCommitted = typed !== null && toTableCellMarkdown(typed.text) === cellAt(table, row, column)?.markdown;
 
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- marks the event as reported; the parent renders for it anyway
+        // Marks the event as reported; the parent renders for it anyway.
         setActive({...active, isReported: true, reported, typed: isCommitted ? null : typed});
         props.onSelectionChange?.(toSelectionEvent(event, reported));
     }, [active, props, table]);
@@ -532,7 +549,7 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
         const source = cellAt(table, cell.row, cell.column);
         const own = cell.selection ?? undefined;
 
-        if (!selection || !source || selection.start < source.start || selection.end > source.end || (selection.start === cell.reported?.start && selection.end === cell.reported.end)) {
+        if (!selection || !source || selection.start < source.start || selection.end > source.end || isSameSelection(selection, cell.reported)) {
             return own;
         }
 
