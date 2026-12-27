@@ -1,8 +1,9 @@
-import React, {createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {type StyleProp, StyleSheet, Text, TextInput, type TextStyle} from 'react-native';
+import React, {createContext, useContext, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {Platform, type StyleProp, StyleSheet, Text, TextInput, type TextStyle} from 'react-native';
 
 import {darkPalette, decorations, lightPalette} from './style';
 import {buildMarkdownEditorModel, type MarkdownEditorLine, type MarkdownStyleKey} from '../utils/markdownSpans';
+import {useForwardedInputRef} from '../utils/useForwardedInputRef';
 
 import type {MarkdownEditorColorScheme, MarkdownStyledTextInputProps, MarkdownStyledTextOptions, MarkdownStyledTextStyles} from '../types';
 
@@ -15,24 +16,22 @@ export const MarkdownStyledTextContext = createContext<MarkdownStyledTextOptions
 
 type StyleResolver = (styleKey: string) => StyleProp<TextStyle>;
 
-/** Assign a forwarded ref and return the cleanup React 19 runs on detach (a callback ref may return its own). */
-const attachForwardedRef = (forwardedRef: React.ForwardedRef<TextInput>, value: TextInput): (() => void) => {
-    if (typeof forwardedRef === 'function') {
-        // React 19 callback refs may return a cleanup function; the forwardRef typing only says void.
-        const cleanup = (forwardedRef as (instance: TextInput | null) => void | (() => void))(value);
+/**
+ * Most text pieces styled at once. On every text change Android removes all old spans one by one, and each removal
+ * takes longer the more there are, so typing slows down with the square of the number of pieces.
+ */
+const MAX_STYLED_PIECES = Platform.OS === 'android' ? 1000 : Infinity;
 
-        return typeof cleanup === 'function' ? cleanup : () => forwardedRef(null);
-    }
+/** Number of lines from the start that stay within the limit; the text after them is shown as plain source. */
+const countStyledLines = (lines: readonly MarkdownEditorLine[]): number => {
+    let pieces = 0;
+    const index = lines.findIndex(line => {
+        pieces += line.parsed.runs.length;
 
-    if (forwardedRef) {
-        forwardedRef.current = value;
-    }
+        return pieces > MAX_STYLED_PIECES;
+    });
 
-    return () => {
-        if (forwardedRef) {
-            forwardedRef.current = null;
-        }
-    };
+    return index === -1 ? lines.length : index;
 };
 
 const DECORATED_KEYS: readonly MarkdownStyleKey[] = ['underline', 'link', 'strikethrough'];
@@ -96,6 +95,8 @@ const StyledLine = React.memo(
 
 interface SurfaceState {
     generation: number;
+    /** Text the native input holds: what was typed last, or the last committed value. */
+    nativeText: string;
     pending: {focused: boolean; previous: string; sent: string} | null;
     restoreFocus: boolean;
 }
@@ -123,30 +124,26 @@ const MarkdownStyledTextInput = React.forwardRef<TextInput, MarkdownStyledTextIn
     const model = useMemo(() => buildMarkdownEditorModel(value, {markdownit: parser, underline: recognizeUnderline}), [parser, recognizeUnderline, value]);
     const resolve = useMemo(() => createStyleResolver(scheme, overrides), [overrides, scheme]);
     const inputRef = useRef<TextInput | null>(null);
-    const [surface, setSurface] = useState<SurfaceState>({generation: 0, pending: null, restoreFocus: false});
+    const setInputRef = useForwardedInputRef(ref, inputRef);
+    const [surface, setSurface] = useState<SurfaceState>({generation: 0, nativeText: value, pending: null, restoreFocus: false});
 
     if (surface.pending) {
         const rejected = value === surface.pending.previous && surface.pending.sent !== value;
 
-        setSurface({generation: surface.generation + (rejected ? 1 : 0), pending: null, restoreFocus: rejected && surface.pending.focused});
+        setSurface({generation: surface.generation + (rejected ? 1 : 0), nativeText: rejected ? value : surface.pending.sent, pending: null, restoreFocus: rejected && surface.pending.focused});
     }
 
-    const setInputRef = useCallback(
-        (input: TextInput | null): (() => void) | undefined => {
-            if (!input) {
-                return undefined;
-            }
+    // Android runs view commands before it mounts text, so a selection sent for a text the native input does not have
+    // yet lands in the old one. React Native sends text and selection together only for `value`; a changed text
+    // therefore goes out as `value` first and is styled by the commit that follows in the same task.
+    const isReplacingText = Platform.OS === 'android' && surface.nativeText !== value;
 
-            inputRef.current = input;
-            const detach = attachForwardedRef(ref, input);
-
-            return () => {
-                inputRef.current = null;
-                detach();
-            };
-        },
-        [ref],
-    );
+    useLayoutEffect(() => {
+        if (isReplacingText) {
+            // eslint-disable-next-line react-hooks/set-state-in-effect -- the second commit is the point: TextInput sends its command from an effect of the first
+            setSurface(current => ({...current, nativeText: value}));
+        }
+    }, [isReplacingText, value]);
 
     useLayoutEffect(() => {
         if (surface.restoreFocus) {
@@ -161,9 +158,19 @@ const MarkdownStyledTextInput = React.forwardRef<TextInput, MarkdownStyledTextIn
         onChangeText(nextValue);
     };
 
+    const inputProps = {...textInputProps, defaultValue: undefined, onChangeText: handleChangeText, ref: setInputRef, style: [(scheme === 'dark' ? darkPalette : lightPalette).base, style]};
+
+    if (isReplacingText) {
+        return <TextInput {...inputProps} key={surface.generation} value={value} />;
+    }
+
+    const styledLineCount = countStyledLines(model.lines);
+    const plainStart = model.lines[styledLineCount]?.start ?? value.length;
+
     return (
-        <TextInput {...textInputProps} defaultValue={undefined} key={surface.generation} onChangeText={handleChangeText} ref={setInputRef} style={[(scheme === 'dark' ? darkPalette : lightPalette).base, style]}>
-            {value.length > 0 ? model.lines.map(line => <StyledLine key={line.key} line={line} resolve={resolve} />) : null}
+        <TextInput {...inputProps} key={surface.generation}>
+            {value.length > 0 ? model.lines.slice(0, styledLineCount).map(line => <StyledLine key={line.key} line={line} resolve={resolve} />) : null}
+            {plainStart < value.length ? <Text key="plain">{value.slice(plainStart)}</Text> : null}
         </TextInput>
     );
 });
