@@ -122,6 +122,8 @@ export interface Device {
     isStyled: () => boolean;
     /** What the parent of the editor was told about the caret last. */
     lastReported: () => MarkdownSelection | null;
+    /** The parent changes the text on its own. */
+    edit: (change: (value: string) => string) => void;
     /** Inserts a text in one step. */
     paste: (text: string) => void;
     press: (label: string) => Promise<void>;
@@ -149,6 +151,7 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
     let late: (() => void)[] = [];
     let setMode: (mode: MarkdownEditorMode) => void = () => undefined;
     let setProps: (props: typeof initialProps) => void = () => undefined;
+    let setText: (change: (value: string) => string) => void = () => undefined;
     let reported: MarkdownSelection | null = null;
     let tree: renderer.ReactTestRenderer | undefined;
     const App = (): React.JSX.Element => {
@@ -159,6 +162,7 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
         value = current;
         setMode = changeMode;
         setProps = changeProps;
+        setText = setCurrent;
 
         React.useEffect(() => {
             if (draft !== undefined) {
@@ -488,6 +492,10 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
         },
         isStyled: () => focusedView().styled,
         lastReported: () => reported,
+        edit: change => {
+            renderer.act(() => setText(change));
+            settle();
+        },
         paste: insert,
         press: async label => {
             if (isHeld) {

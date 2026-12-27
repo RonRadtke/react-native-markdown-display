@@ -613,6 +613,35 @@ describe.each(Platform.OS === 'ios' ? (['before the focus'] as const) : (['befor
         expect(device.value()).toBe(value.replace('Intro', 'Intro**text**'));
     });
 
+    test('takes the next command in the same text after the parent put text in front', async () => {
+        const device = createDevice(value, {caretEvent, isSplit: true, tableEditing: 'grid'});
+
+        device.tap('After', 2);
+        wait();
+        await device.press('Bold');
+
+        for (let index = 0; index < 6; index += 1) {
+            device.edit(current => `prefix ${index} ${current}`);
+            wait();
+        }
+
+        await device.press('Italic');
+        expect(device.texts()[0]).toBe('prefix 5 prefix 4 prefix 3 prefix 2 prefix 1 prefix 0 Intro');
+    });
+
+    test('takes the command in the same text after the parent shortened the text in front', async () => {
+        const long = 'A long introduction that the parent removes in one go, with so many words that the caret lies behind the end of the rest';
+        const device = createDevice(`${long}\n\n| K |\n| --- |\n| M |\n\n${value.replace('Intro', 'Middle')}`, {caretEvent, isSplit: true, tableEditing: 'grid'});
+
+        device.tap('Middle');
+        wait();
+        device.edit(current => current.replace(long, 'X'));
+        wait();
+        await device.press('Bold');
+
+        expect(device.texts()).toEqual(['X', 'Middle**text**', 'After']);
+    });
+
     test('takes the command after the parent put text in front', async () => {
         const device = createDevice(value, {caretEvent, isSplit: true, tableEditing: 'grid', transform: next => (next.startsWith('Hello') ? next : `Hello\n\n${next}`)});
 

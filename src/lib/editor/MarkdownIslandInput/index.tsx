@@ -320,6 +320,8 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
     const resplit = useRef<ReturnType<typeof setTimeout> | null>(null);
     /** The last selection event of an input, sent again when something else moves the caret. */
     const caretEvent = useRef<MarkdownSelectionChangeEvent | null>(null);
+    /** The last selection inside of the focused input, which a command may have set. */
+    const ownSelection = useRef<MarkdownSelection | null>(null);
     const identity = useMemo(() => (tableIds.value !== value || tableIds.head !== head || tableIds.tail !== tail ? carryIds(tableIds, value, head, tail) : tableIds), [head, tableIds, tail, value]);
 
     if (identity !== tableIds) {
@@ -568,13 +570,20 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
     const returnCaret = useCommittedValue((): void => {
         const current = now();
         const input = findStrayInput(current);
-        const reported = caretEvent.current?.nativeEvent.selection;
+        const {selection: known, value: text} = current;
+        // A selection the parent set elsewhere is not a caret left behind. One behind the end of a shorter value was moved to the end.
+        const isOwn = [caretEvent.current?.nativeEvent.selection, ownSelection.current].some(own => own && known.start === Math.min(own.start, text.length) && known.end === Math.min(own.end, text.length));
 
-        // A selection that no input reported comes from the parent and stays.
-        if (input && enteredKey.current === input.key && caretEvent.current && reported?.start === current.selection.start && reported.end === current.selection.end) {
+        if (input && isOwn && enteredKey.current === input.key && caretEvent.current) {
             const end = input.innerStart + input.inner.length;
 
             reportProse(caretEvent.current, {end, start: end});
+        }
+    });
+
+    useEffect(() => {
+        if (focused && !isStray) {
+            ownSelection.current = selection;
         }
     });
 
