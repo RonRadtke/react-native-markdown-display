@@ -228,6 +228,7 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
     // One ref callback per prose input: a new callback would detach and attach the input on every render.
     const proseRefs = useMemo(() => new Map(proseKeys.split(' ').map((key): [string, (instance: TextInput | null) => void] => [key, instance => registerInput(key, instance)])), [proseKeys, registerInput]);
     const hasIslands = islands.length > 0;
+    const gridEditable = editable !== false && inputProps.readOnly !== true;
     const {color, fontFamily, fontSize, fontStyle, fontVariant, fontWeight, letterSpacing, lineHeight, textAlign, textAlignVertical, textTransform, writingDirection} = StyleSheet.flatten(style) ?? {};
     // The text part of the input style (the container keeps the box: border, padding, size). It is kept while its values do not change, so unchanged grids are not drawn again.
     const textStyle = useMemo<StyleProp<TextStyle>>(() => [{color, fontFamily, fontSize, fontStyle, fontVariant, fontWeight, letterSpacing, lineHeight, textAlign, textAlignVertical, textTransform, writingDirection}, styles.prose], [color, fontFamily, fontSize, fontStyle, fontVariant, fontWeight, letterSpacing, lineHeight, textAlign, textAlignVertical, textTransform, writingDirection]);
@@ -352,7 +353,7 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
                         segment.kind === 'island' ? (
                             <MarkdownTableEditor
                                 colorScheme={colorScheme}
-                                editable={editable}
+                                editable={gridEditable}
                                 formatStyles={formatStyles}
                                 key={segment.key}
                                 markdownit={markdownit}

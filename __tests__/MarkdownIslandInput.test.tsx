@@ -339,4 +339,38 @@ describe('MarkdownIslandInput', () => {
         act(() => prose(tree)[1]!.props.onSelectionChange({nativeEvent: {selection: {end: 0, start: 0}}}));
         expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(1);
     });
+
+    test.each([{editable: false}, {readOnly: true}])('%p locks the grids', props => {
+        const {tree, value} = renderIslands(VALUE, {end: 1, start: 1}, props);
+        const grid = tree.root.findByType(MarkdownTableEditor);
+
+        expect(grid.findAll(node => node.props.accessibilityLabel === 'row 2, column 1' && typeof node.props.onPress === 'function').map(node => node.props.disabled)).toEqual([true]);
+        expect(grid.findAll(node => node.props.accessibilityRole === 'button')).toHaveLength(0);
+        expect(prose(tree).map(input => [input.props.editable, input.props.readOnly])).toEqual([
+            [props.editable, props.readOnly],
+            [props.editable, props.readOnly],
+        ]);
+        expect(value()).toBe(VALUE);
+    });
+
+    test('readOnly closes the live cell', () => {
+        let setReadOnly: (readOnly: boolean) => void = () => undefined;
+        const Parent = (): React.JSX.Element => {
+            const [readOnly, setCurrent] = React.useState(false);
+
+            setReadOnly = setCurrent;
+
+            return <MarkdownIslandInput onChangeText={() => undefined} readOnly={readOnly} selection={{end: 1, start: 1}} value={VALUE} />;
+        };
+        let tree: renderer.ReactTestRenderer | undefined;
+
+        act(() => {
+            tree = renderer.create(<Parent />);
+        });
+        act(() => tree!.root.find(node => node.props.accessibilityLabel === 'row 2, column 1' && typeof node.props.onPress === 'function').props.onPress());
+        expect(tree!.root.findByType(MarkdownTableEditor).findAllByType(TextInput)).toHaveLength(1);
+
+        act(() => setReadOnly(true));
+        expect(tree!.root.findByType(MarkdownTableEditor).findAllByType(TextInput)).toHaveLength(0);
+    });
 });
