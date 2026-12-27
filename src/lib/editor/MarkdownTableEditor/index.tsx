@@ -96,6 +96,8 @@ const sourceOffset = (table: MarkdownTable, row: number, column: number, text: s
     return cell.start + Math.min(length, cell.markdown.length);
 };
 
+const sourceSelection = (table: MarkdownTable, {column, row}: ActiveCell, text: string, {end, start}: MarkdownSelection): MarkdownSelection => ({end: sourceOffset(table, row, column, text, end), start: sourceOffset(table, row, column, text, start)});
+
 /** Caret in the cell input for a source offset in the cell: the inverse of `sourceOffset`. */
 const textOffset = (cell: MarkdownTableCell, text: string, offset: number): number => {
     let caret = text.length - text.trimStart().length;
@@ -312,6 +314,8 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
     /** What was sent since the last render: the next event of the input can arrive before it. */
     const sentValue = useRef<string | null>(null);
     const sentText = useRef<{column: number; row: number; text: string} | null>(null);
+    /** A caret of the live cell that is not reported yet: the render does that, or the blur if it comes first. */
+    const sentCaret = useRef<{event: MarkdownSelectionChangeEvent; selection: MarkdownSelection; text: string} | null>(null);
     /** Ends what `sentValue` says also when the parent ignores it and does not render. */
     const [, render] = useReducer((count: number) => count + 1, 0);
 
@@ -319,6 +323,7 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
         latest.current = {onKeyPress, options, props, table};
         sentValue.current = null;
         sentText.current = null;
+        sentCaret.current = null;
     });
 
     const handlers = useMemo<GridHandlers>(() => {
@@ -341,6 +346,8 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
 
             return edit.status !== 'failed';
         };
+        /** The text of a cell's input after its last event. */
+        const textOf = (cell: ActiveCell): string => (sentText.current?.row === cell.row && sentText.current.column === cell.column ? sentText.current.text : cell.text);
         /** Applies what the input of a cell sent, unless that cell was left in the meantime. */
         const updateCell = (cell: ActiveCell, change: (currentCell: ActiveCell) => Partial<ActiveCell>): void => setActive(currentCell => (currentCell && currentCell.row === cell.row && currentCell.column === cell.column ? {...currentCell, ...change(currentCell)} : currentCell));
         const select = (row: number, column: number): void => setActive({column, event: null, isReported: true, live: true, reported: null, row, selection: null, text: cellAt(current().table, row, column)?.markdown ?? '', typed: null});
@@ -379,18 +386,26 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
 
         return {
             blur: (cell, event) => {
-                // The input that gets the focus reports its caret now; the one of this cell would come after it.
-                updateCell(cell, () => ({isReported: true, live: false}));
-                current().props.onBlur?.(event);
+                const {props: currentProps, table: currentTable} = current();
+                const caret = sentCaret.current;
+
+                // The input that gets the focus reports its caret next, so the one of this cell cannot wait for the render.
+                if (caret) {
+                    currentProps.onSelectionChange?.(toSelectionEvent(caret.event, sourceSelection(currentTable, cell, caret.text, caret.selection)));
+                }
+
+                updateCell(cell, () => ({isReported: true, live: false, typed: null}));
+                currentProps.onBlur?.(event);
             },
             changeText: (cell, text) => {
                 const {options: currentOptions, props: currentProps, table: currentTable} = current();
                 // Only what the change inserted counts: the cell's own text may hold a tab.
-                const sent = sentText.current;
-                const before = sent && sent.row === cell.row && sent.column === cell.column ? sent.text : cell.text;
+                const before = textOf(cell);
                 const {inserted, removed, start} = textChange(before, text);
 
                 if (inserted === '\t') {
+                    // What this input still sends before the next cell is mounted is no pasted range.
+                    sentText.current = {column: cell.column, row: cell.row, text};
                     moveRight(cell.row, cell.column);
                 } else if (inserted === '\n' || inserted === '\r' || inserted === '\r\n') {
                     // Enter, also over a selection (the web types it as a line break): moves down, the cell keeps its text.
@@ -461,9 +476,9 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
             select,
             selectionChange: (cell, event) => {
                 const {end, start} = event.nativeEvent.selection;
-
                 const copy = toSelectionEvent(event, {end, start});
 
+                sentCaret.current = {event: copy, selection: {end, start}, text: textOf(cell)};
                 updateCell(cell, ({typed}) => ({event: copy, isReported: false, selection: {end, start}, typed: typed && {...typed, selection: typed.selection ?? {end, start}}}));
             },
         };
@@ -489,7 +504,7 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
         }
 
         const {column, event, row, selection: own, text, typed} = active;
-        const reported = {end: sourceOffset(table, row, column, text, own.end), start: sourceOffset(table, row, column, text, own.start)};
+        const reported = sourceSelection(table, active, text, own);
         const isCommitted = typed !== null && toTableCellMarkdown(typed.text) === cellAt(table, row, column)?.markdown;
 
         // eslint-disable-next-line react-hooks/set-state-in-effect -- marks the event as reported; the parent renders for it anyway

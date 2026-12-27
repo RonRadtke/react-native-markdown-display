@@ -255,6 +255,98 @@ describe('events that arrive before React has rendered', () => {
         expect(device.value().split('\n').slice(4, 6)).toEqual(['| CX | 2 |', '|**text**  |  |']);
     });
 
+    test('Tab right after typing in the last cell goes to the text below the table', async () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        await device.press('row 2, column 2');
+        device.batch(() => device.type('X\t'));
+        device.type('Z');
+
+        expect(device.value()).toBe(`Intro\n\n${TABLE.replace('2', '2X')}\n\nZAfter`);
+    });
+
+    test.each([2, 5])('a tap into the text below the table right after typing in a cell goes to its place (%i)', async offset => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        device.batch(() => {
+            device.type('XY');
+            device.tap('After', offset);
+        });
+        device.type('Z');
+
+        expect(device.value()).toBe(`Intro\n\n${TABLE.replace('C', 'CXY')}\n\n${'After'.slice(0, offset)}Z${'After'.slice(offset)}`);
+    });
+
+    test('text typed in different places stays', async () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        device.batch(() => {
+            device.type('X');
+            device.tap('After', 2);
+            device.type('Y');
+            device.tap('Intro', 2);
+            device.type('Z');
+        });
+
+        expect(device.value()).toBe(`InZtro\n\n${TABLE.replace('C', 'CX')}\n\nAfYter`);
+        expect(device.show()).toBe('InZ[]tro');
+        expect(device.lastReported()).toEqual({end: 3, start: 3});
+    });
+
+    test.each(['Intro', 'After'])('a table button right after typing in "%s" keeps the typed text and its caret', async text => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        device.tap(text, 2);
+        device.batch(() => {
+            device.type('XY');
+            void device.press('Add row');
+        });
+        device.type('Z');
+
+        expect(device.value()).toBe(`Intro\n\n${TABLE}\n|  |  |\n\nAfter`.replace(text, `${text.slice(0, 2)}XYZ${text.slice(2)}`));
+    });
+
+    test('a table keeps its selected cell when the texts around it change together', async () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        device.tap('Intro', 2);
+        device.batch(() => {
+            device.type('X');
+            device.tap('After', 2);
+            device.type('Y');
+        });
+        await device.press('Change column alignment');
+
+        expect(device.value()).toContain('| :--- | --- |');
+    });
+
+    test('a tap goes to its place after the parent refused what was typed in a cell', async () => {
+        const device = createDevice(value, {tableEditing: 'grid', transform: (next, previous) => (next.includes('#') ? previous : next)});
+
+        await device.press('row 2, column 1');
+        device.type('#');
+        device.tap('After', 2);
+        device.type('Z');
+
+        expect(device.value()).toBe(`Intro\n\n${TABLE}\n\nAfZter`);
+    });
+
+    test('closing the keyboard right after typing in a cell leaves the caret behind the typed text', async () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        device.batch(() => {
+            device.type('X');
+            device.blur();
+        });
+        await device.press('Bold');
+
+        expect(device.value()).toBe(value.replace('C', 'CX**text**'));
+    });
+
     test('typing goes on in the present text after a row that does not fit was refused', async () => {
         const device = createDevice(value, {maxLength: value.length + 3, tableEditing: 'grid'});
 
@@ -307,6 +399,31 @@ describe('a parent that takes the text over in a later task', () => {
         device.type('X');
         expect(device.value()).toBe(TABLE.replace('C', 'CX'));
     });
+
+    test('does not take the caret back into a cell the user has left', async () => {
+        const value = `Intro\n\n${TABLE}\n\nAfter`;
+        const device = createDevice(value, {isLateParent: true, tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        device.batch(() => {
+            device.type('X');
+            device.tap('After', 2);
+        });
+        await device.press('Bold');
+
+        expect(device.value()).toBe(`Intro\n\n${TABLE.replace('C', 'CX')}\n\nAf**text**ter`);
+    });
+
+    // Android moves the caret itself there, also in the plain input.
+    (Platform.OS === 'ios' ? test : test.skip)('keeps the order of the characters typed at the end of the text above a table', () => {
+        const value = `Intro\n\n${TABLE}`;
+        const device = createDevice(value, {isLateParent: true, tableEditing: 'grid'});
+
+        device.tap('Intro');
+        device.type('XY');
+
+        expect(device.value()).toBe(value.replace('Intro', 'IntroXY'));
+    });
 });
 
 // iOS sends no selection event for a caret that is already there.
@@ -324,6 +441,16 @@ describe('a command goes to where the caret is', () => {
         expect(device.value()).toBe(`${value}**text**`);
     });
 
+    test('after a tap at the end of the last text and a table button', async () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        device.tap('After');
+        await device.press('Add row');
+        await device.press('Bold');
+
+        expect(device.value()).toMatch(/After\*\*text\*\*$/);
+    });
+
     test('after a cell was opened', async () => {
         const device = createDevice(value, {tableEditing: 'grid'});
 
@@ -334,8 +461,12 @@ describe('a command goes to where the caret is', () => {
         expect(device.value()).toBe(value.replace('C', 'C**text**'));
     });
 
-    test('after Tab left the table', async () => {
-        const device = createDevice(value, {tableEditing: 'grid'});
+    test.each<[boolean, DeviceOptions['caretEvent']]>([
+        [false, 'before the focus'],
+        [true, 'before the focus'],
+        [true, 'after the focus'],
+    ])('after Tab left the table (split: %s, caret %s)', async (isSplit, caretEvent) => {
+        const device = createDevice(value, {caretEvent, isSplit, tableEditing: 'grid'});
 
         await device.press('row 2, column 2');
         device.type('\t');

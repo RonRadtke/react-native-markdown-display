@@ -40,7 +40,7 @@ interface NativeView {
     told: MarkdownSelection;
 }
 
-type NativeEvent = {input: object} & ({kind: 'blur' | 'focus' | 'submit'} | {count: number; kind: 'change'; text: string} | {kind: 'select'; selection: MarkdownSelection});
+type NativeEvent = {kind: 'press'; label: string} | ({input: object} & ({kind: 'blur' | 'focus' | 'submit'} | {count: number; kind: 'change'; text: string} | {kind: 'select'; selection: MarkdownSelection}));
 
 const mockCommands: NativeCommand[] = [];
 
@@ -105,6 +105,8 @@ export interface DeviceOptions extends Partial<Omit<MarkdownEditorProps, 'mode' 
     draft?: string;
     /** Whether the parent takes a typed text over in a later task. */
     isLateParent?: boolean;
+    /** Whether React renders after every event of the native side, a typed text and its caret aside. */
+    isSplit?: boolean;
     mode?: MarkdownEditorMode;
     /** Whether the native side ignores that JavaScript gives an input the focus. */
     refusesFocus?: () => boolean;
@@ -115,6 +117,8 @@ export interface DeviceOptions extends Partial<Omit<MarkdownEditorProps, 'mode' 
 export interface Device {
     /** Runs actions of the user whose events reach JavaScript in one task, before React renders any of them. */
     batch: (actions: () => void) => void;
+    /** The user closes the keyboard. */
+    blur: () => void;
     isStyled: () => boolean;
     /** What the parent of the editor was told about the caret last. */
     lastReported: () => MarkdownSelection | null;
@@ -137,7 +141,7 @@ export interface Device {
     value: () => string;
 }
 
-export const createDevice = (initial: string, {caretEvent = 'before the focus', draft, isLateParent = false, mode: initialMode = 'wysiwyg', onSelectionChange, refusesFocus = () => false, transform = next => next, ...initialProps}: DeviceOptions = {}): Device => {
+export const createDevice = (initial: string, {caretEvent = 'before the focus', draft, isLateParent = false, isSplit = false, mode: initialMode = 'wysiwyg', onSelectionChange, refusesFocus = () => false, transform = next => next, ...initialProps}: DeviceOptions = {}): Device => {
     let value = initial;
     let isHeld = false;
     let late: (() => void)[] = [];
@@ -376,7 +380,15 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
             }
         }
     };
+    const pressButton = (label: string): void => {
+        root.findAll(node => node.props.accessibilityLabel === label && typeof node.props.onPress === 'function')[0]!.props.onPress();
+    };
     const deliver = (event: NativeEvent): void => {
+        if (event.kind === 'press') {
+            pressButton(event.label);
+            return;
+        }
+
         if (!hosts().some(host => inputOf(host) === event.input)) {
             return;
         }
@@ -422,7 +434,15 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
             const sent = events;
             events = [];
 
-            if (sent.length > 0) {
+            if (sent.length > 0 && isSplit) {
+                sent.forEach((event, index) => {
+                    if (event.kind === 'change') {
+                        renderer.act(() => sent.slice(index, index + 2).forEach(deliver));
+                    } else if (sent[index - 1]?.kind !== 'change') {
+                        renderer.act(() => deliver(event));
+                    }
+                });
+            } else if (sent.length > 0) {
                 renderer.act(() => sent.forEach(deliver));
             } else if (late.length > 0) {
                 const commits = late;
@@ -445,12 +465,20 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
             isHeld = false;
             settle();
         },
+        blur: () => {
+            events.push({input: focused!, kind: 'blur'});
+            focused = null;
+            settle();
+        },
         isStyled: () => focusedView().styled,
         lastReported: () => reported,
         press: async label => {
-            await renderer.act(async () => {
-                root.findAll(node => node.props.accessibilityLabel === label && typeof node.props.onPress === 'function')[0]!.props.onPress();
-            });
+            if (isHeld) {
+                events.push({kind: 'press', label});
+                return;
+            }
+
+            await renderer.act(async () => pressButton(label));
             settle();
         },
         select: (start, end = start) => {
