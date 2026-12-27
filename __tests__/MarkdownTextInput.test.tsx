@@ -608,6 +608,25 @@ describe('MarkdownTextInput', () => {
             expect(editor.input().selection).toEqual({start: 1, end: 1});
         });
 
+        test('the selection stays when the parent rejects a command, for example at a length limit', async () => {
+            const editor = renderEditor('meeting', () => 'meeting');
+
+            editor.select(0, 4);
+            await editor.press('Bold');
+
+            expect(editor.input().selection).toEqual({start: 0, end: 4});
+        });
+
+        test('the selection comes back with the text when the parent undoes a command', async () => {
+            const editor = renderEditor('meeting');
+
+            editor.select(0, 4);
+            await editor.press('Bold');
+            editor.setText('meeting');
+
+            expect(editor.input().selection).toEqual({start: 0, end: 4});
+        });
+
         test('the caret follows when the parent changes the result of a command', async () => {
             const editor = renderEditor('ab', value => value.slice(0, 4));
 

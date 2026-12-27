@@ -1,12 +1,12 @@
 import type {MarkdownBlockFormat, MarkdownCommandResult, MarkdownInlineFormat, MarkdownLinkPayload, MarkdownSelection, MarkdownTablePayload, MarkdownToolbarAction, MarkdownToolbarInsertAction, MarkdownToolbarWrapAction} from '../types';
-import {findFenceAt, getLineEnd, getLineStart, isBlank, type LineMarkerKind, parseLinePrefix} from '../utils/lines';
+import {findFenceAt, findJoinedLinesAt, type MarkdownFence} from '../utils/blocks';
+import {getLineEnd, getLineStart, isBlank} from '../utils/lines';
 import {normalizeSelection} from '../utils/selection';
-
-import type {MarkdownSpan} from '../utils/markdownSpans';
+import {applyLineMarker, editLines, type LineMarker} from './lineMarkers';
 
 const INLINE_MARKERS: Record<MarkdownInlineFormat, string> = {bold: '**', italic: '_', underline: '++', strikethrough: '~~', 'inline-code': '`'};
 
-const LINE_FORMATS: Record<Exclude<MarkdownBlockFormat, 'blockquote' | 'code-block'>, {kind: LineMarkerKind; marker: string}> = {'heading-one': {kind: 'heading', marker: '# '}, 'heading-two': {kind: 'heading', marker: '## '}, 'heading-three': {kind: 'heading', marker: '### '}, 'bullet-list': {kind: 'bullet', marker: '- '}, 'ordered-list': {kind: 'ordered', marker: '1. '}};
+const LINE_FORMATS: Record<Exclude<MarkdownBlockFormat, 'blockquote' | 'code-block'>, LineMarker> = {'heading-one': {kind: 'heading', marker: '# '}, 'heading-two': {kind: 'heading', marker: '## '}, 'heading-three': {kind: 'heading', marker: '### '}, 'bullet-list': {kind: 'bullet', marker: '- '}, 'ordered-list': {kind: 'ordered', marker: '1. '}};
 
 const createResult = (value: string, selection: MarkdownSelection): MarkdownCommandResult => ({selection, value});
 
@@ -81,81 +81,22 @@ export const applyInlineFormat = (value: string, selection: MarkdownSelection | 
     return createResult(value.slice(0, start) + marker + content + marker + value.slice(end), {start: start + marker.length, end: start + marker.length + content.length});
 };
 
-/** Takes a format off the selection: off its whole span for a caret, otherwise only off the selected part. */
-export const removeInlineFormat = (value: string, selection: MarkdownSelection, span: Pick<MarkdownSpan, 'contentEnd' | 'contentStart' | 'end' | 'start'>): MarkdownCommandResult => {
-    const isCaret = selection.start === selection.end;
-    const from = isCaret ? span.contentStart : selection.start;
-    const to = isCaret ? span.contentEnd : selection.end;
-    const wrap = (text: string): string => (isBlank(text) ? text : text.replace(/^(\s*)([\s\S]*?)(\s*)$/, (_match, leading: string, content: string, trailing: string) => leading + value.slice(span.start, span.contentStart) + content + value.slice(span.contentEnd, span.end) + trailing));
-    const before = value.slice(0, span.start) + wrap(value.slice(span.contentStart, from));
-    const shift = before.length - from;
-
-    return createResult(before + value.slice(from, to) + wrap(value.slice(to, span.contentEnd)) + value.slice(span.end), {start: selection.start + shift, end: selection.end + shift});
-};
-
-interface LineEdit {
-    column: number;
-    inserted: string;
-    removed: number;
-}
-
-/** Edits the start of every selected line and keeps the selection on the same text. */
-const editSelectedLines = (value: string, selection: MarkdownSelection, getEdits: (lines: string[]) => LineEdit[]): MarkdownCommandResult => {
-    const start = getLineStart(value, selection.start);
-    const end = getLineEnd(value, selection.end);
-    const lines = value.slice(start, end).split('\n');
-    const nextSelection = {...selection};
-    const nextLines: string[] = [];
-    let offset = start;
-    let nextOffset = start;
-
-    getEdits(lines).forEach(({column, inserted, removed}, index) => {
-        const line = lines[index] ?? '';
-        const nextLine = line.slice(0, column) + inserted + line.slice(column + removed);
-
-        for (const edge of ['start', 'end'] as const) {
-            const edgeColumn = selection[edge] - offset;
-
-            if (edgeColumn >= 0 && edgeColumn <= line.length) {
-                nextSelection[edge] = nextOffset + (edgeColumn < column ? edgeColumn : Math.max(edgeColumn - removed, column) + inserted.length);
-            }
-        }
-
-        nextLines.push(nextLine);
-        offset += line.length + 1;
-        nextOffset += nextLine.length + 1;
-    });
-
-    return createResult(value.slice(0, start) + nextLines.join('\n') + value.slice(end), nextSelection);
-};
-
-const getQuoteEdits = (lines: string[]): LineEdit[] => {
-    const markers = lines.map(line => /^ {0,3}>[ \t]?/.exec(line)?.[0].length ?? 0);
+/** Quotes the selected lines, or takes the quote off when all of them have it; a table or code block only as a whole. */
+const applyQuote = (value: string, selection: MarkdownSelection): MarkdownCommandResult => {
+    const start = findJoinedLinesAt(value, selection.start)?.start ?? getLineStart(value, selection.start);
+    const end = findJoinedLinesAt(value, selection.end)?.end ?? getLineEnd(value, selection.end);
+    const markers = value
+        .slice(start, end)
+        .split('\n')
+        .map(line => /^ {0,3}>[ \t]?/.exec(line)?.[0].length ?? 0);
     const remove = markers.every(length => length > 0);
 
-    return markers.map(length => (remove ? {column: 0, inserted: '', removed: length} : {column: 0, inserted: '> ', removed: 0}));
-};
-
-/** One block marker per line, behind quote markers and indentation: replaced by another kind, removed when all lines have it. */
-const getMarkerEdits = (lines: string[], {kind, marker}: {kind: LineMarkerKind; marker: string}): LineEdit[] => {
-    const prefixes = lines.map(parseLinePrefix);
-    const isEmpty = (prefix: {marker: string; text: string}): boolean => prefix.marker === '' && isBlank(prefix.text);
-    const onlyEmptyLines = prefixes.every(isEmpty);
-    const hasFormat = (prefix: {kind: LineMarkerKind | null; marker: string}): boolean => prefix.kind === kind && (kind !== 'heading' || prefix.marker.trimEnd() === marker.trimEnd());
-    const remove = !onlyEmptyLines && prefixes.every(prefix => isEmpty(prefix) || hasFormat(prefix));
-    let number = 0;
-
-    return prefixes.map(prefix => {
-        const column = prefix.quote.length + prefix.indent.length;
-
-        if (isEmpty(prefix) && !onlyEmptyLines) {
-            return {column, inserted: '', removed: 0};
-        }
-
-        number += 1;
-
-        return {column, inserted: remove ? '' : kind === 'ordered' ? `${number}. ` : marker, removed: prefix.marker.length};
-    });
+    return editLines(
+        value,
+        selection,
+        start,
+        markers.map(length => (remove ? {column: 0, inserted: '', removed: length} : {column: 0, inserted: '> ', removed: 0})),
+    );
 };
 
 const countLineBreaks = (value: string, from: number, step: -1 | 1): number => {
@@ -168,10 +109,9 @@ const countLineBreaks = (value: string, from: number, step: -1 | 1): number => {
     return count;
 };
 
-/** Inserts lines of their own at the caret's line: in place of a blank line, above a line the caret starts, otherwise below it. */
+/** Inserts lines of their own at the caret's line, or table: in place of a blank line, above a line the caret starts, otherwise below it. */
 const insertLines = (value: string, offset: number, text: string, distance: number, selected: MarkdownSelection): MarkdownCommandResult => {
-    const lineStart = getLineStart(value, offset);
-    const lineEnd = getLineEnd(value, offset);
+    const {end: lineEnd, start: lineStart} = findJoinedLinesAt(value, offset) ?? {end: getLineEnd(value, offset), start: getLineStart(value, offset)};
     const blank = isBlank(value.slice(lineStart, lineEnd));
     const from = blank || offset === lineStart ? lineStart : lineEnd;
     const to = blank ? lineEnd : from;
@@ -182,26 +122,40 @@ const insertLines = (value: string, offset: number, text: string, distance: numb
     return createResult(value.slice(0, from) + before + text + after + value.slice(to), {start: start + selected.start, end: start + selected.end});
 };
 
+/** Takes the fence lines away. A list marker in front of the fence stays, with the first code line behind it. */
+const removeFence = (value: string, selection: MarkdownSelection, {content, end, prefix, start}: MarkdownFence): MarkdownCommandResult => {
+    const keptPrefix = /[^ \t>]/.test(prefix) ? prefix : '';
+    const firstLine = value.slice(content.start, Math.min(getLineEnd(value, content.start), content.end));
+    const from = content.start + Math.min(/^[ \t>]*/.exec(firstLine)?.[0].length ?? 0, keptPrefix.length);
+    const code = keptPrefix + value.slice(from, content.end);
+    const moveIntoCode = (offset: number): number => start + Math.min(Math.max(offset - from, 0) + keptPrefix.length, code.length);
+
+    return createResult(value.slice(0, start) + code + value.slice(end), {start: moveIntoCode(selection.start), end: moveIntoCode(selection.end)});
+};
+
 const applyCodeBlock = (value: string, selection: MarkdownSelection): MarkdownCommandResult => {
     const fence = findFenceAt(value, selection.start);
 
     if (fence && selection.end <= fence.end) {
-        const moveIntoContent = (offset: number): number => Math.min(Math.max(offset - (fence.contentStart - fence.start), fence.start), fence.start + fence.content.length);
-
-        return createResult(value.slice(0, fence.start) + fence.content + value.slice(fence.end), {start: moveIntoContent(selection.start), end: moveIntoContent(selection.end)});
+        return removeFence(value, selection, fence);
     }
 
     if (selection.start === selection.end) {
         return insertLines(value, selection.start, '```\n\n\n```', 1, {start: 4, end: 5});
     }
 
-    const selectedText = value.slice(selection.start, selection.end);
+    // A part of a table cannot become code, the table can.
+    const start = findJoinedLinesAt(value, selection.start)?.start ?? selection.start;
+    const endLines = findJoinedLinesAt(value, selection.end);
+    const end = endLines && selection.end > endLines.start ? endLines.end : selection.end;
+    const selectedText = value.slice(start, end);
     const marker = '`'.repeat(Math.max(3, ...(selectedText.match(/`{3,}/g) ?? []).map(run => run.length + 1)));
-    const before = isBlank(value.slice(getLineStart(value, selection.start), selection.start)) ? '' : '\n';
-    const after = isBlank(value.slice(selection.end, getLineEnd(value, selection.end))) ? '' : '\n';
-    const start = before.length + marker.length + 1;
+    const endsWithLineBreak = selectedText.endsWith('\n');
+    const before = isBlank(value.slice(getLineStart(value, start), start)) ? '' : '\n';
+    const after = !endsWithLineBreak && isBlank(value.slice(end, getLineEnd(value, end))) ? '' : '\n';
+    const codeStart = before.length + marker.length + 1;
 
-    return replaceSelection(value, selection, `${before}${marker}\n${selectedText}\n${marker}${after}`, start, start + selectedText.length);
+    return replaceSelection(value, {start, end}, `${before}${marker}\n${selectedText}${endsWithLineBreak ? '' : '\n'}${marker}${after}`, codeStart, codeStart + selectedText.length);
 };
 
 export const applyBlockFormat = (value: string, selection: MarkdownSelection | undefined, format: MarkdownBlockFormat): MarkdownCommandResult => {
@@ -211,7 +165,7 @@ export const applyBlockFormat = (value: string, selection: MarkdownSelection | u
         return applyCodeBlock(value, normalizedSelection);
     }
 
-    return editSelectedLines(value, normalizedSelection, lines => (format === 'blockquote' ? getQuoteEdits(lines) : getMarkerEdits(lines, LINE_FORMATS[format])));
+    return format === 'blockquote' ? applyQuote(value, normalizedSelection) : applyLineMarker(value, normalizedSelection, LINE_FORMATS[format]);
 };
 
 export const applyLinkFormat = (value: string, selection: MarkdownSelection | undefined, payload: MarkdownLinkPayload = {}): MarkdownCommandResult => {

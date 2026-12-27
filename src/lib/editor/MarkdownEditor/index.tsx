@@ -2,16 +2,17 @@ import React, {useContext, useLayoutEffect, useMemo, useRef, useState} from 'rea
 import {Pressable, Text, View} from 'react-native';
 
 import EditorToolbar from '../EditorToolbar';
-import {applyToolbarAction, removeInlineFormat} from '../commands/formatMarkdown';
+import {applyToolbarAction} from '../commands/formatMarkdown';
 import {executeCommand, isInlineCommand} from '../commands/executeCommand';
+import {removeInlineFormat} from '../commands/removeInlineFormat';
 import {DEFAULT_EXPANDED_TOOLBAR_ITEMS} from '../defaultToolbarItems';
 import MarkdownIslandInput from '../MarkdownIslandInput';
 import MarkdownStyledTextInput, {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
 import MarkdownTextInput from '../MarkdownTextInput';
 import styles from './style';
 import {buildMarkdownEditorModel, buildMarkdownSpans, getActiveCommandsAt} from '../utils/markdownSpans';
-import {normalizeSelection} from '../utils/selection';
 import {applyMarkdownShortcut} from '../utils/shortcuts';
+import {useCaret} from '../utils/useCaret';
 import {useCommittedValue} from '../utils/useCommittedValue';
 import {useForwardedInputRef} from '../utils/useForwardedInputRef';
 
@@ -32,18 +33,15 @@ const MarkdownEditor = React.forwardRef<MarkdownInputInstance, MarkdownEditorPro
     const richInput = richInputComponent ?? (tableEditing === 'grid' ? MarkdownIslandInput : MarkdownStyledTextInput);
     const [internalMode, setInternalMode] = useState<MarkdownEditorMode>('plaintext');
     const mode = controlledMode ?? internalMode;
-    const [selection, setSelection] = useState<MarkdownSelection>(() => normalizeSelection(value, undefined));
-    // A shortcut replaces the raw Enter keystroke; a late native caret event for that keystroke is ignored once.
-    const staleSelectionRef = useRef<MarkdownSelection | null>(null);
+    const {acceptCaret, moveCaret, selection, settleCaret} = useCaret(value);
     const inputRef = useRef<MarkdownInputInstance | null>(null);
     const setInputRef = useForwardedInputRef(ref, inputRef);
     const isFocusedRef = useRef(false);
-    const normalizedSelection = useMemo(() => normalizeSelection(value, selection), [selection, value]);
     const disabled = textInputProps.editable === false || textInputProps.readOnly === true;
-    const latest = useCommittedValue({disabled, onChangeText, resolveCommandPayload, selection: normalizedSelection, value});
+    const latest = useCommittedValue({disabled, onChangeText, resolveCommandPayload, selection, value});
     const outerStyleOptions = useContext(MarkdownStyledTextContext);
     const styleOptions = useMemo<MarkdownStyledTextOptions>(() => ({colorScheme: colorScheme ?? outerStyleOptions.colorScheme, formatStyles: formatStyles ?? outerStyleOptions.formatStyles, markdownit: markdownit ?? outerStyleOptions.markdownit, underline: underline ?? outerStyleOptions.underline}), [colorScheme, formatStyles, markdownit, outerStyleOptions, underline]);
-    const activeCommands = useMemo(() => getActiveCommandsAt(buildMarkdownEditorModel(value, {markdownit: styleOptions.markdownit, underline: styleOptions.underline}), normalizedSelection.start), [normalizedSelection.start, styleOptions.markdownit, styleOptions.underline, value]);
+    const activeCommands = useMemo(() => getActiveCommandsAt(buildMarkdownEditorModel(value, {markdownit: styleOptions.markdownit, underline: styleOptions.underline}), selection.start), [selection.start, styleOptions.markdownit, styleOptions.underline, value]);
 
     // Each mode has its own native input: keep the keyboard open when the mode changes while typing.
     useLayoutEffect(() => {
@@ -51,11 +49,6 @@ const MarkdownEditor = React.forwardRef<MarkdownInputInstance, MarkdownEditorPro
             inputRef.current?.focus();
         }
     }, [mode]);
-
-    const commit = (result: MarkdownCommandResult, commitValue: (next: string) => void): void => {
-        setSelection(result.selection);
-        commitValue(result.value);
-    };
 
     const changeMode = (nextMode: MarkdownEditorMode): void => {
         if (nextMode === mode) {
@@ -70,32 +63,29 @@ const MarkdownEditor = React.forwardRef<MarkdownInputInstance, MarkdownEditorPro
     };
 
     const handleChangeText = (nextValue: string): void => {
-        const shortcut = enableShortcuts ? applyMarkdownShortcut({nextValue, previousSelection: normalizedSelection, previousValue: value}) : null;
+        const shortcut = enableShortcuts ? applyMarkdownShortcut({nextValue, previousSelection: selection, previousValue: value}) : null;
 
         if (shortcut) {
-            const rawCaret = normalizedSelection.start + 1;
+            const rawCaret = selection.start + 1;
 
-            staleSelectionRef.current = {end: rawCaret, start: rawCaret};
-            commit(shortcut, onChangeText);
+            moveCaret(shortcut, {selection, value}, {start: rawCaret, end: rawCaret});
+            onChangeText(shortcut.value);
             return;
         }
 
-        staleSelectionRef.current = null;
+        settleCaret();
         onChangeText(nextValue);
     };
 
     const handleSelectionChange = (event: MarkdownSelectionChangeEvent): void => {
-        const stale = staleSelectionRef.current;
-        const next = event.nativeEvent.selection;
-
-        staleSelectionRef.current = null;
-
-        if (stale && stale.start === next.start && stale.end === next.end) {
-            return;
+        if (acceptCaret(event.nativeEvent.selection)) {
+            onSelectionChange?.(event);
         }
+    };
 
-        setSelection(next);
-        onSelectionChange?.(event);
+    const commit = (result: MarkdownCommandResult, before: {onChangeText: (value: string) => void; selection: MarkdownSelection; value: string}): void => {
+        moveCaret(result, {selection: before.selection, value: before.value});
+        before.onChangeText(result.value);
     };
 
     const applyCommand = async (command: MarkdownCommand): Promise<void> => {
@@ -120,7 +110,7 @@ const MarkdownEditor = React.forwardRef<MarkdownInputInstance, MarkdownEditorPro
                 .filter(({contentEnd, contentStart, type}) => type === payload.command && contentStart <= current.selection.start && current.selection.end <= contentEnd)
                 .pop();
 
-        commit(span ? removeInlineFormat(current.value, current.selection, span) : executeCommand(current.value, current.selection, payload), current.onChangeText);
+        commit(span ? removeInlineFormat(current.value, current.selection, span) : executeCommand(current.value, current.selection, payload), current);
     };
 
     const applyAction = (action: MarkdownToolbarAction): void => {
@@ -130,7 +120,7 @@ const MarkdownEditor = React.forwardRef<MarkdownInputInstance, MarkdownEditorPro
             return;
         }
 
-        commit(applyToolbarAction(current.value, current.selection, action), current.onChangeText);
+        commit(applyToolbarAction(current.value, current.selection, action), current);
     };
 
     return (
@@ -165,7 +155,7 @@ const MarkdownEditor = React.forwardRef<MarkdownInputInstance, MarkdownEditorPro
                     }}
                     onSelectionChange={handleSelectionChange}
                     ref={setInputRef}
-                    selection={normalizedSelection}
+                    selection={selection}
                     style={[styles.surface, styleOptions.colorScheme === 'dark' ? styles.surfaceDark : null, editorStyle, textStyle]}
                     toolbarItems={[]}
                     value={value}

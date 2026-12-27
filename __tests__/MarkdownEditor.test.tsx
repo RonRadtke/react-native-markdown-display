@@ -322,24 +322,19 @@ describe('MarkdownEditor', () => {
             return {tree: tree!, value: () => value};
         };
 
-        test('a block command that removes the table of the live cell leaves the other grid alone', async () => {
+        test.each(['heading-one', 'bullet-list'] as const)('%s leaves the table of the live cell as it is', async command => {
             const initial = 'Intro\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nMid\n\n| c | d |\n|---|---|\n| 3 | 4 |\n\nOutro';
             const {tree, value} = renderWithLiveCell(initial, 0, 'row 1, column 2', {end: 1, start: 1});
 
             await renderer.act(async () => {
-                await tree.root.findByType(EditorToolbar).props.onCommand('heading-one');
+                await tree.root.findByType(EditorToolbar).props.onCommand(command);
             });
 
-            expect(value()).toBe(initial.replace('| a | b |', '# | a | b |'));
+            expect(value()).toBe(initial);
 
             const grids = tree.root.findAllByType(MarkdownTableEditor);
 
-            expect(grids).toHaveLength(1);
-            expect(grids[0]!.findAllByType(TextInput)).toHaveLength(0);
-            expect(findTables(value())[0]!.rows.map(row => row.cells.map(cell => cell.content))).toEqual([
-                ['c', 'd'],
-                ['3', '4'],
-            ]);
+            expect(grids.map(grid => grid.findAllByType(TextInput).map(cell => cell.props.value))).toEqual([['b'], []]);
         });
 
         test('a command selects its placeholder inside the live cell', async () => {

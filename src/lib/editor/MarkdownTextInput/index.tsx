@@ -1,4 +1,4 @@
-import React, {useMemo, useRef, useState} from 'react';
+import React, {useMemo, useState} from 'react';
 import {Pressable, Text, TextInput, type TextInputProps, View} from 'react-native';
 
 import {applyToolbarAction} from '../commands/formatMarkdown';
@@ -6,10 +6,10 @@ import {executeCommand} from '../commands/executeCommand';
 import {DEFAULT_TEXT_INPUT_TOOLBAR_ITEMS} from '../defaultToolbarItems';
 import styles from './style';
 import {applyMarkdownShortcut} from '../utils/shortcuts';
-import {normalizeSelection} from '../utils/selection';
+import {useCaret} from '../utils/useCaret';
 import {useCommittedValue} from '../utils/useCommittedValue';
 
-import type {MarkdownCommand, MarkdownInputInstance, MarkdownManagedTextInputProps, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownTextInputProps, MarkdownToolbarButtonItem, MarkdownToolbarCommandItem, MarkdownToolbarItem, MarkdownToolbarMenuItem} from '../types';
+import type {MarkdownCommand, MarkdownInputInstance, MarkdownManagedTextInputProps, MarkdownSelectionChangeEvent, MarkdownTextInputProps, MarkdownToolbarButtonItem, MarkdownToolbarCommandItem, MarkdownToolbarItem, MarkdownToolbarMenuItem} from '../types';
 
 const DEFAULT_TOOLBAR_ACCESSIBILITY_LABELS: Record<MarkdownCommand, string> = {bold: 'Bold', italic: 'Italic', underline: 'Underline', strikethrough: 'Strikethrough', 'inline-code': 'Inline code', 'heading-one': 'Heading one', 'heading-two': 'Heading two', 'heading-three': 'Heading three', blockquote: 'Block quote', 'bullet-list': 'Bullet list', 'ordered-list': 'Ordered list', 'code-block': 'Code block', link: 'Insert link', table: 'Insert table'};
 
@@ -39,55 +39,31 @@ const getToolbarButtonKey = (item: MarkdownToolbarButtonItem, index: number): st
 
 const renderToolbarLabel = (label: MarkdownToolbarItem['label']): React.ReactNode => (typeof label === 'string' || typeof label === 'number' ? <Text style={styles.toolbarButtonText}>{label}</Text> : <View style={styles.toolbarButtonContent}>{label}</View>);
 
-/** Set by a command or shortcut: caret events the native input still sends for the old text must not replace the caret the result asks for. */
-interface PendingCaret {
-    /** Ignored until the parent replaces `value`. */
-    echoes: readonly MarkdownSelection[];
-    /** Caret of the raw Enter a shortcut replaced; its event can also arrive after the new text and is dropped once. */
-    rawCaret?: number;
-    value: string;
-}
-
 const MarkdownTextInput = React.forwardRef<MarkdownInputInstance, MarkdownTextInputProps>(function MarkdownTextInput({onChangeText, onCommand, onSelectionChange, inputComponent: InputComponent, selection, style, toolbarItems = DEFAULT_TEXT_INPUT_TOOLBAR_ITEMS, compactMaxHeight, enableShortcuts = true, multiline = true, numberOfLines, resolveCommandPayload, value, ...textInputProps}, ref) {
-    const [internalSelection, setInternalSelection] = useState(() => normalizeSelection(value, selection));
     const [contentHeight, setContentHeight] = useState<number | null>(null);
     const [openMenuIndex, setOpenMenuIndex] = useState<number | null>(null);
-    const pendingCaretRef = useRef<PendingCaret | null>(null);
 
-    const normalizedSelection = useMemo(() => normalizeSelection(value, selection ?? internalSelection), [internalSelection, selection, value]);
+    const {acceptCaret, moveCaret, selection: normalizedSelection, settleCaret} = useCaret(value, selection);
     const disabled = textInputProps.editable === false || textInputProps.readOnly === true;
-    const latest = useCommittedValue({disabled, normalizedSelection, onChangeText, onCommand, resolveCommandPayload, selection, value});
+    const latest = useCommittedValue({disabled, normalizedSelection, onChangeText, onCommand, resolveCommandPayload, value});
 
     const handleSelectionChange = (event: MarkdownSelectionChangeEvent): void => {
-        const pending = pendingCaretRef.current;
-        const next = event.nativeEvent.selection;
-
-        if (pending?.value === value && pending.echoes.some(echo => echo.start === next.start && echo.end === next.end)) {
+        if (acceptCaret(event.nativeEvent.selection)) {
             onSelectionChange?.(event);
-            return;
         }
-
-        pendingCaretRef.current = null;
-
-        if (pending?.rawCaret === next.start && next.start === next.end) {
-            return;
-        }
-
-        if (!selection) {
-            setInternalSelection(next);
-        }
-
-        onSelectionChange?.(event);
     };
 
     const handleCommandPress = async (command: MarkdownCommand): Promise<void> => {
         const initial = latest.current;
+
         if (!initial || initial.disabled) {
             return;
         }
+
         setOpenMenuIndex(null);
 
         const resolvedPayload = await initial.resolveCommandPayload?.(command);
+        // The text can have changed while a prompt was open.
         const current = latest.current;
 
         if (resolvedPayload === null || !current || current.disabled) {
@@ -95,23 +71,20 @@ const MarkdownTextInput = React.forwardRef<MarkdownInputInstance, MarkdownTextIn
         }
 
         const payload = resolvedPayload ?? {command};
-
         const result = executeCommand(current.value, current.normalizedSelection, payload);
 
-        if (!current.selection) {
-            pendingCaretRef.current = {echoes: [current.normalizedSelection, normalizeSelection(current.value, result.selection)], value: current.value};
-            setInternalSelection(result.selection);
-        }
-
+        moveCaret(result, {selection: current.normalizedSelection, value: current.value});
         current.onChangeText(result.value);
         current.onCommand?.(payload, result);
     };
 
     const handleToolbarButtonPress = async (item: MarkdownToolbarButtonItem): Promise<void> => {
         const current = latest.current;
+
         if (!current || current.disabled) {
             return;
         }
+
         if (isToolbarCommandItem(item)) {
             await handleCommandPress(item.command);
             return;
@@ -121,11 +94,7 @@ const MarkdownTextInput = React.forwardRef<MarkdownInputInstance, MarkdownTextIn
 
         const result = applyToolbarAction(current.value, current.normalizedSelection, item.action);
 
-        if (!current.selection) {
-            pendingCaretRef.current = {echoes: [current.normalizedSelection, normalizeSelection(current.value, result.selection)], value: current.value};
-            setInternalSelection(result.selection);
-        }
-
+        moveCaret(result, {selection: current.normalizedSelection, value: current.value});
         current.onChangeText(result.value);
     };
 
@@ -143,18 +112,13 @@ const MarkdownTextInput = React.forwardRef<MarkdownInputInstance, MarkdownTextIn
             if (shortcutResult) {
                 const rawCaret = normalizedSelection.start + 1;
 
-                pendingCaretRef.current = {echoes: [{start: rawCaret, end: rawCaret}, normalizeSelection(value, shortcutResult.selection)], rawCaret, value};
-
-                if (!selection) {
-                    setInternalSelection(shortcutResult.selection);
-                }
-
+                moveCaret(shortcutResult, {selection: normalizedSelection, value}, {start: rawCaret, end: rawCaret});
                 onChangeText(shortcutResult.value);
                 return;
             }
         }
 
-        pendingCaretRef.current = null;
+        settleCaret();
         onChangeText(nextValue);
     };
 

@@ -1,4 +1,5 @@
-import {findFenceAt, getLineEnd, getLineStart, isBlank, parseLinePrefix} from './lines';
+import {findFenceAt} from './blocks';
+import {getLineEnd, getLineStart, isBlank, parseLinePrefix} from './lines';
 
 import type {MarkdownCommandResult, MarkdownSelection} from '../types';
 
@@ -20,6 +21,13 @@ const isSingleNewlineInsertion = ({nextValue, previousSelection, previousValue}:
     return nextValue.length === previousValue.length + 1 && nextValue.slice(0, cursor) === previousValue.slice(0, cursor) && nextValue[cursor] === '\n' && nextValue.slice(cursor + 1) === previousValue.slice(cursor);
 };
 
+/** Starts the line after the inserted line break with `prefix`. */
+const continueLine = (nextValue: string, cursor: number, prefix: string): MarkdownCommandResult => {
+    const caret = cursor + 1 + prefix.length;
+
+    return createResult(nextValue.slice(0, cursor + 1) + prefix + nextValue.slice(cursor + 1), {start: caret, end: caret});
+};
+
 export const applyMarkdownShortcut = (context: ShortcutContext): MarkdownCommandResult | null => {
     if (!isSingleNewlineInsertion(context)) {
         return null;
@@ -32,13 +40,20 @@ export const applyMarkdownShortcut = (context: ShortcutContext): MarkdownCommand
     const {indent, kind, marker, quote, text} = parseLinePrefix(line);
     const isItem = kind === 'bullet' || kind === 'ordered';
 
-    if ((!isItem && quote === '') || (isItem && !/[ \t]$/.test(marker))) {
+    if (!isItem && quote === '') {
         return null;
     }
 
-    const fence = findFenceAt(previousValue, cursor);
+    // Only the text before the caret decides whether the caret is in code.
+    const fence = findFenceAt(previousValue.slice(0, cursor), cursor);
 
-    if (fence && cursor >= fence.contentStart) {
+    if (fence && cursor >= fence.content.start && cursor <= fence.content.end) {
+        const fenceQuote = fence.quoteDepth > 0 ? new RegExp(`^(?: {0,3}>[ \\t]?){${fence.quoteDepth}}`).exec(line)?.[0] : undefined;
+
+        return fenceQuote === undefined ? null : continueLine(context.nextValue, cursor, `${fenceQuote.trimEnd()} `);
+    }
+
+    if (isItem && !/[ \t]$/.test(marker)) {
         return null;
     }
 
@@ -56,7 +71,6 @@ export const applyMarkdownShortcut = (context: ShortcutContext): MarkdownCommand
 
     const nextMarker = kind === 'ordered' ? marker.replace(/^\d+/, number => String(Number(number) + 1)) : marker;
     const continuation = isItem ? `${quote}${indent}${nextMarker}${task && '[ ] '}` : `${quote.trimEnd()} `;
-    const nextCursor = cursor + 1 + continuation.length;
 
-    return createResult(context.nextValue.slice(0, cursor + 1) + continuation + context.nextValue.slice(cursor + 1), {start: nextCursor, end: nextCursor});
+    return continueLine(context.nextValue, cursor, continuation);
 };
