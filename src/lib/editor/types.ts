@@ -18,7 +18,7 @@ export interface MarkdownCommandResult {
 /** Event of `onSelectionChange`, derived because React Native 0.87 no longer exports the event data types. */
 export type MarkdownSelectionChangeEvent = Parameters<NonNullable<TextInputProps['onSelectionChange']>>[0];
 
-/** The native input behind a ref: `TextInput` is also a type only before React Native 0.87. */
+/** The native input behind a ref. Since React Native 0.87 the type `TextInput` is the component, not the instance. */
 export type MarkdownInputInstance = ComponentPropsWithRef<typeof TextInput>['ref'] extends Ref<infer Instance> | undefined ? Instance : never;
 
 export interface MarkdownManagedTextInputProps extends Omit<TextInputProps, 'onChangeText' | 'onSelectionChange' | 'selection' | 'value'> {

@@ -8,6 +8,27 @@ physical Android device (plus one Android device with a non-Latin keyboard)
 before calling the mode production ready. Use the example app in `example/`
 with the mode toggle set to "Rich text".
 
+## iPhone run (about 15 minutes)
+
+Rich mode was run on an Android 11 emulator (React Native 0.84) and never on iOS. These points decide
+whether it can be released; the full list follows below. Start the app from `example/` as its README
+says, on a real iPhone, and choose "Rich text".
+
+1. [ ] The toolbar shows icons, not empty boxes.
+2. [ ] Type `hello world foo`, select `world`, press Bold and type `X`: the text is `hello **X** foo`.
+3. [ ] Type `- a`, Enter, `b`, Enter, `c`; put the caret behind `a`, press Enter and type `NEW`: there is a
+       new item between `a` and `b`, and nothing else changed.
+4. [ ] On an empty line press the bullet button and type `milk`: the line is `- milk`.
+5. [ ] Put the caret inside bold text and press the highlighted Bold button: the markers disappear and the
+       caret stays where it was.
+6. [ ] Type fast with autocorrect on, for example `teh quick brwon fox`: no doubled or lost words, and
+       corrections land in place.
+7. [ ] Switch between plain and rich text while the keyboard is open: it stays open and the caret stays.
+8. [ ] Paste a long answer with headings, lists, code and a table, then type at its end: typing keeps up.
+9. [ ] Type an emoji, then `*x*`: note whether `x` turns italic at once or only after the next key.
+10. [ ] Turn on "Table grids" and insert a table: tap a cell, type, move on with Enter; the keyboard stays
+        open and the text is in the right cell.
+
 ## Typing and caret
 
 - [ ] Type a sentence quickly; no dropped or duplicated characters.
@@ -26,7 +47,8 @@ with the mode toggle set to "Rich text".
 - [ ] Select text with the handles and press Bold; the selection stays on the same
       text afterwards.
 - [ ] Press Bold with a collapsed caret; `**text**` is inserted with "text" selected.
-- [ ] The Bold button is highlighted while the caret is inside bold text.
+- [ ] The Bold button is highlighted while the caret is inside bold text, and pressing it
+      removes the markers.
 - [ ] Switch between plain and rich mode with a selection active; the selection
       covers the same characters in both modes.
 - [ ] Long-press to select a word; the native menu (Copy, Paste, Select All) works.

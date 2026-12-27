@@ -1,0 +1,1 @@
+{"extends": "./tsconfig.json", "compilerOptions": {"customConditions": ["react-native"], "module": "esnext", "moduleResolution": "bundler", "noEmit": true}}

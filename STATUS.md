@@ -36,12 +36,12 @@ This library serves a dual role in an AI chat interface (similar to Claude or Ch
 | `MarkdownPreview` | Done | Read-only rendered view of live editor content |
 | Toolbar | Done | Bold, italic, strikethrough, inline-code, headings, blockquote, lists, code-block, link, table |
 | `formatMarkdown` commands | Done | All toolbar actions; toggle detection (wrap and unwrap) |
-| Typing shortcuts | Done | `Enter` continuation for `>`, `-`, `*`, `+`, `1.`; exit on empty marker |
+| Typing shortcuts | Done | `Enter` continuation for `>`, `-`, `*`, `+`, `1.`; nested, quoted and task items; exit on empty marker |
 | Link dialog | Done | Built-in native `Alert`-based prompt; URL normalization |
 | Table dialog | Done | Built-in native `Alert`-based prompt; dimension validation |
 | `onCommand` hook | Done | Intercept any toolbar command before it applies |
 | `toolbarItems` prop | Done | Restrict or reorder toolbar buttons |
-| `MarkdownEditor` (rich text mode) | Done in JS, device validation pending | Styled source: markers stay visible and muted, content styled in place; the text always equals `value`; structure from markdown-it's block parser, inline rules ported; see `doc/wysiwyg-device-checklist.md` |
+| `MarkdownEditor` (rich text mode) | Done in JS; checked on an Android emulator, iPhone and real Android phones pending | Styled source: markers stay visible and muted, content styled in place; the text always equals `value`; structure from markdown-it's block parser, inline rules ported; see `doc/wysiwyg-device-checklist.md` |
 | `MarkdownStyledTextInput` | Same | The rich input, usable as `inputComponent` of `MarkdownTextInput` and `MarkdownComposer` |
 | `buildMarkdownSpans` | Done | Span contract (marker and content ranges) for custom and native surfaces |
 | Table grids (`tableEditing="grid"`) | Done in JS, device validation pending | `MarkdownIslandInput` splits the value at its tables; `MarkdownTableEditor` edits one cell at a time and writes back only that cell's source range; `findTables` and the table edit functions are exported |

@@ -238,6 +238,7 @@ function App(): React.JSX.Element {
     const streamIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const [draft, setDraft] = useState('');
     const [editorMode, setEditorMode] = useState<MarkdownEditorMode>('plaintext');
+    const [tableGrids, setTableGrids] = useState(false);
     const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
 
     const startStreamingDemo = useCallback((): void => {
@@ -484,6 +485,19 @@ function App(): React.JSX.Element {
                             />
                             <Text style={[styles.replayButtonText, {color: chrome.replayText}]}>Replay streaming demo</Text>
                         </Pressable>
+                        <Pressable
+                            accessibilityRole="switch"
+                            accessibilityState={{checked: tableGrids}}
+                            onPress={() => setTableGrids((current) => !current)}
+                            style={[styles.replayButton, {backgroundColor: chrome.replayBg, borderColor: chrome.replayBorder}]}
+                        >
+                            <MaterialDesignIcons
+                                color={chrome.replayIcon}
+                                name={tableGrids ? 'table' : 'table-off'}
+                                size={14}
+                            />
+                            <Text style={[styles.replayButtonText, {color: chrome.replayText}]}>{`Table grids (experimental): ${tableGrids ? 'on' : 'off'}`}</Text>
+                        </Pressable>
                     </View>
 
                     <FlatList
@@ -504,6 +518,7 @@ function App(): React.JSX.Element {
                                 mode={editorMode}
                                 onChangeText={setDraft}
                                 onModeChange={setEditorMode}
+                                tableEditing={tableGrids ? 'grid' : 'source'}
                                 placeholder={
                                     editorMode === 'wysiwyg'
                                         ? 'Write a rich-text message...'

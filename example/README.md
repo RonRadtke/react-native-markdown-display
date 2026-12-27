@@ -4,14 +4,15 @@ This folder contains a React Native example app that demonstrates the markdown c
 
 - message list rendered with `Markdown`
 - composer fixed to the bottom
-- expandable markdown input using `MarkdownComposer`
+- markdown input using `MarkdownEditor`, with a plain/rich toggle and a switch for table grids
 - send button that appends the drafted markdown to the chat
 
 ## Run It
 
-From [example/package.json](/Users/ronradtke/react-native-markdown-display/example/package.json):
+Install the library's packages in the repository root first, then the app's here:
 
 ```sh
+(cd .. && npm install)
 npm install
 npm start
 ```
@@ -34,4 +35,4 @@ npm run ios
 
 ## Local Package Resolution
 
-The example imports the local source from `../src`, and [metro.config.js](/Users/ronradtke/react-native-markdown-display/example/metro.config.js) watches the repo root so changes to the library are reflected in the app during development.
+The example imports the local source from `../src`, and [metro.config.js](metro.config.js) watches the repo root so changes to the library are reflected in the app during development.

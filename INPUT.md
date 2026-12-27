@@ -576,7 +576,8 @@ export function Composer() {
 | `mode` | internal, starts in `'plaintext'` | Controlled mode: `'plaintext'` or `'wysiwyg'` |
 | `onModeChange` | `undefined` | Called when the built-in toggle changes the mode |
 | `showModeToggle` | `true` | Renders the plain/rich toggle |
-| `toolbarItems` | expanded toolbar | Toolbar items for both modes; buttons of active formats are highlighted |
+| `onSelectionChange` | `undefined` | Called with every caret move or selection the native input reports |
+| `toolbarItems` | expanded toolbar | Toolbar items for both modes; buttons of active formats are highlighted and take the format off again |
 | `enableShortcuts` | `true` | Enter continues lists and quotes and exits an empty item |
 | `colorScheme` | `'light'` | Default palette of the rich styling: `'light'` or `'dark'` |
 | `formatStyles` | built-in | `TextStyle` overrides per style key, e.g. `{syntax: {color: '#999'}, heading1: {fontSize: 30}}` |
@@ -591,8 +592,10 @@ Style keys: `heading1` … `heading6`, `blockquote`, `code-block`, `table`, `tab
 What rich mode guarantees:
 
 - The text in the input is always exactly `value`. Typing, pasting, autocorrect and IME composition change it like any `TextInput`; identifiers such as `my_var`, expressions such as `2 * 3 * 4`, paths, URLs and code are never rewritten.
-- Toolbar commands and Enter shortcuts behave the same in both modes, and the selection is kept when switching modes.
+- Toolbar commands and Enter shortcuts behave the same in both modes. The selection is kept when switching modes, and so is the focus.
 - The styling follows the renderer. Block structure (quotes, nested lists, fences, tables, headings, reference definitions, plugin containers) comes from markdown-it's own block parser. Inline content is parsed per block, across soft line breaks, by a port of markdown-it's inline rules: emphasis flanking and the rule of three, code spans, escapes, entities, links, images and reference links with markdown-it's destination rules, and autolinks. Styling never affects the value.
+
+Rich mode runs on iOS and Android. It needs styled text inside a `TextInput`, which react-native-web does not support, so use `'plaintext'` mode there.
 
 ### Using the styled input elsewhere
 
@@ -643,7 +646,8 @@ Limitations of grid editing:
 ### Known limitations
 
 - On iOS, React Native drops style-only updates while the text contains an emoji, while a Korean keyboard or dictation is active, or during IME composition (`RCTTextInputComponentView` compares plain strings in those cases). Typing still reaches `value` correctly, but the styling of the current text may lag until the text changes again. Device validation: `doc/wysiwyg-device-checklist.md`.
-- Styling is recomputed for the whole value on every change; the per-block caches keep a keystroke at about 1.4 ms for 2,000 characters and 4.3 ms for 20,000 characters (Hermes 0.12 on a server CPU; a phone is slower). Very long values (100,000 characters: about 25 ms) may need a plain-text mode.
+- On Android, React Native replaces the whole styled text on every key and removes the old styles one by one, which slows down with the square of their number. The input therefore styles at most 1,000 pieces of text there and shows the text after them as plain source. Ordinary prose reaches that at about 25,000 characters, densely formatted markdown at about 4,000.
+- The JavaScript part recomputes the styling on every change; the per-block caches keep a keystroke at about 1.4 ms for 2,000 characters and 4.3 ms for 20,000 characters (Hermes 0.12 on a server CPU; a phone is slower). Consider plain mode for very long values (100,000 characters: about 25 ms).
 - The lone marker of an odd closing strikethrough run (`~~x~~~`) is styled as struck-through content; the renderer places it after the struck text.
 - Like a controlled `TextInput`, the parent must commit `value` synchronously. A rejected edit recreates the native input to restore the text, which resets its undo history. `defaultValue` is ignored.
 
