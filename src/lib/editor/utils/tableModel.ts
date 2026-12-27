@@ -83,7 +83,7 @@ interface TableModel {
 const defaultParser = new MarkdownIt();
 /** The characters `String.prototype.trim` removes, as markdown-it trims rows and cells. */
 const TRIM_RE = /\s/;
-const LINE_BREAK_RE = /\r\n|\r|\n/g;
+export const LINE_BREAK_RE = /\r\n|\r|\n/g;
 
 const trimStartAt = (text: string, from: number, to: number): number => {
     let pos = from;
@@ -618,13 +618,38 @@ export const setTableCell = (source: string, table: MarkdownTable, row: number, 
         return grid;
     });
 
-/** The rows of cell texts of a spreadsheet range: tabs between cells, line breaks between rows; a final line break is dropped. */
-export const splitTableTsv = (tsv: string): string[][] =>
-    tsv
-        .replace(/\r\n?/g, '\n')
-        .replace(/\n$/, '')
-        .split('\n')
-        .map(line => line.split('\t'));
+/**
+ * The rows of cell texts of a spreadsheet range: tabs between cells, line breaks between rows; a final line break is
+ * dropped. A cell with a line break, a tab or a quote in it comes in quotes, with its own quotes doubled; quotes around
+ * anything else are text.
+ */
+export const splitTableTsv = (tsv: string): string[][] => {
+    const text = tsv.replace(/\r\n?/g, '\n').replace(/\n$/, '');
+    const quotedCell = /"([^"]*(?:""[^"]*)*)"(?=[\t\n]|$)/y;
+    const plainCell = /[^\t\n]*/y;
+    const rows: string[][] = [[]];
+    let position = 0;
+
+    while (position <= text.length) {
+        quotedCell.lastIndex = position;
+        plainCell.lastIndex = position;
+
+        const quoted = quotedCell.exec(text)?.[1];
+        const plain = plainCell.exec(text)?.[0] ?? '';
+        const isQuoted = quoted !== undefined && /[\t\n"]/.test(quoted);
+        const end = isQuoted ? quotedCell.lastIndex : position + plain.length;
+
+        rows[rows.length - 1]!.push(isQuoted ? quoted.replace(/""/g, '"') : plain);
+
+        if (text[end] === '\n') {
+            rows.push([]);
+        }
+
+        position = end + 1;
+    }
+
+    return rows;
+};
 
 /** Writes rows of cell texts from a cell on (grid row 0 is the header): fills the cells to the right and below and adds the body rows and columns it needs. */
 export const fillTableCells = (source: string, table: MarkdownTable, row: number, column: number, values: readonly (readonly string[])[], options: MarkdownSpanOptions = {}): MarkdownTableEdit =>
@@ -664,8 +689,8 @@ export const fillTableCells = (source: string, table: MarkdownTable, row: number
     });
 
 /**
- * Pastes a spreadsheet range (tabs between cells, line breaks between rows)
- * at a cell: fills the cells to the right and below and adds the body rows and
+ * Pastes a spreadsheet range (tabs between cells, line breaks between rows,
+ * cells with line breaks, tabs or quotes in quotes) at a cell: fills the cells to the right and below and adds the body rows and
  * columns it needs.
  */
 export const pasteTableCells = (source: string, table: MarkdownTable, row: number, column: number, tsv: string, options: MarkdownSpanOptions = {}): MarkdownTableEdit => fillTableCells(source, table, row, column, splitTableTsv(tsv), options);

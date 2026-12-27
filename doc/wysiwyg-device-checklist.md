@@ -91,15 +91,24 @@ says, on a real iPhone, and choose "Rich text".
 - [ ] Mixed font sizes on one input (a heading above body text) keep the caret height
       and line spacing sane on both platforms.
 
-## Table grids (`tableEditing="grid"`)
+## Table grids (`tableEditing="grid"`, experimental)
 
+- [ ] Type a code fence (three backticks, Enter, some text, three backticks) in the
+      prose above the only table, and between two tables. The keyboard stays up, the
+      caret stays where it is and no text is lost.
+- [ ] Leave the fence open and tap the prose below the table: the focus moves there and
+      the table turns into source. Tap a cell of the table instead: the table turns into
+      source with the caret in front of it, and the keyboard stays up.
 - [ ] Tap a cell; the keyboard comes up. Tab or Enter to the next cell; the keyboard
       stays up without flickering (one cell input is mounted per table at a time).
 - [ ] Japanese or Korean input inside a cell composes normally.
 - [ ] Enter in a cell moves down (iOS and Android send it to `onSubmitEditing`); in the
       last row it adds a row.
-- [ ] Paste two lines copied from a spreadsheet into a cell; they fill the cells
-      below and to the right.
+- [ ] Paste two rows and columns copied from a spreadsheet into a cell; they fill the
+      cells below and to the right. A copied cell with a line break in it stays one cell.
+- [ ] Paste two lines of plain text into a cell; they stay in it, with a space between.
+- [ ] The remove buttons are dimmed, and announced as disabled, until a cell is selected.
+- [ ] With `readOnly`, tapping a cell does nothing.
 - [ ] Type a `|` in a cell; the value gets `\|` and the table keeps its columns.
 - [ ] Scroll a wide table horizontally; the column widths look reasonable.
 - [ ] VoiceOver and TalkBack announce the grid, rows and cells ("row r, column c").
