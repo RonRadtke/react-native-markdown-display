@@ -2,14 +2,14 @@ import React, {useContext, useLayoutEffect, useMemo, useRef, useState} from 'rea
 import {Pressable, Text, View} from 'react-native';
 
 import EditorToolbar from '../EditorToolbar';
-import {applyToolbarAction} from '../commands/formatMarkdown';
-import {executeCommand} from '../commands/executeCommand';
+import {applyToolbarAction, removeInlineFormat} from '../commands/formatMarkdown';
+import {executeCommand, isInlineCommand} from '../commands/executeCommand';
 import {DEFAULT_EXPANDED_TOOLBAR_ITEMS} from '../defaultToolbarItems';
 import MarkdownIslandInput from '../MarkdownIslandInput';
 import MarkdownStyledTextInput, {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
 import MarkdownTextInput from '../MarkdownTextInput';
 import styles from './style';
-import {buildMarkdownEditorModel, getActiveCommandsAt} from '../utils/markdownSpans';
+import {buildMarkdownEditorModel, buildMarkdownSpans, getActiveCommandsAt} from '../utils/markdownSpans';
 import {normalizeSelection} from '../utils/selection';
 import {applyMarkdownShortcut} from '../utils/shortcuts';
 import {useCommittedValue} from '../utils/useCommittedValue';
@@ -112,7 +112,15 @@ const MarkdownEditor = React.forwardRef<MarkdownInputInstance, MarkdownEditorPro
             return;
         }
 
-        commit(executeCommand(current.value, current.selection, resolvedPayload ?? {command}), current.onChangeText);
+        const payload = resolvedPayload ?? {command};
+        // A highlighted format button takes the format off again; the innermost span comes last.
+        const span =
+            isInlineCommand(payload.command) &&
+            buildMarkdownSpans(current.value, {markdownit: styleOptions.markdownit, underline: styleOptions.underline})
+                .filter(({contentEnd, contentStart, type}) => type === payload.command && contentStart <= current.selection.start && current.selection.end <= contentEnd)
+                .pop();
+
+        commit(span ? removeInlineFormat(current.value, current.selection, span) : executeCommand(current.value, current.selection, payload), current.onChangeText);
     };
 
     const applyAction = (action: MarkdownToolbarAction): void => {

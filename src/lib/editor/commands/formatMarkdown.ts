@@ -2,6 +2,8 @@ import type {MarkdownBlockFormat, MarkdownCommandResult, MarkdownInlineFormat, M
 import {findFenceAt, getLineEnd, getLineStart, isBlank, type LineMarkerKind, parseLinePrefix} from '../utils/lines';
 import {normalizeSelection} from '../utils/selection';
 
+import type {MarkdownSpan} from '../utils/markdownSpans';
+
 const INLINE_MARKERS: Record<MarkdownInlineFormat, string> = {bold: '**', italic: '_', underline: '++', strikethrough: '~~', 'inline-code': '`'};
 
 const LINE_FORMATS: Record<Exclude<MarkdownBlockFormat, 'blockquote' | 'code-block'>, {kind: LineMarkerKind; marker: string}> = {'heading-one': {kind: 'heading', marker: '# '}, 'heading-two': {kind: 'heading', marker: '## '}, 'heading-three': {kind: 'heading', marker: '### '}, 'bullet-list': {kind: 'bullet', marker: '- '}, 'ordered-list': {kind: 'ordered', marker: '1. '}};
@@ -77,6 +79,18 @@ export const applyInlineFormat = (value: string, selection: MarkdownSelection | 
     const content = text.length > 0 ? text : 'text';
 
     return createResult(value.slice(0, start) + marker + content + marker + value.slice(end), {start: start + marker.length, end: start + marker.length + content.length});
+};
+
+/** Takes a format off the selection: off its whole span for a caret, otherwise only off the selected part. */
+export const removeInlineFormat = (value: string, selection: MarkdownSelection, span: Pick<MarkdownSpan, 'contentEnd' | 'contentStart' | 'end' | 'start'>): MarkdownCommandResult => {
+    const isCaret = selection.start === selection.end;
+    const from = isCaret ? span.contentStart : selection.start;
+    const to = isCaret ? span.contentEnd : selection.end;
+    const wrap = (text: string): string => (isBlank(text) ? text : text.replace(/^(\s*)([\s\S]*?)(\s*)$/, (_match, leading: string, content: string, trailing: string) => leading + value.slice(span.start, span.contentStart) + content + value.slice(span.contentEnd, span.end) + trailing));
+    const before = value.slice(0, span.start) + wrap(value.slice(span.contentStart, from));
+    const shift = before.length - from;
+
+    return createResult(before + value.slice(from, to) + wrap(value.slice(to, span.contentEnd)) + value.slice(span.end), {start: selection.start + shift, end: selection.end + shift});
 };
 
 interface LineEdit {

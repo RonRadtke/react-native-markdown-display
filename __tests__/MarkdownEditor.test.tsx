@@ -402,4 +402,41 @@ describe('MarkdownEditor', () => {
         renderer.act(() => tree!.update(render('wysiwyg')));
         expect(focused).toHaveLength(1);
     });
+
+    test.each([
+        ['Bold', 'a **bo|ld** b', 'a bo|ld b'],
+        ['Bold', 'a **bold text| here** b', 'a bold text| here b'],
+        ['Bold', '**hello [world] again**', '**hello** [world] **again**'],
+        ['Bold', '**[hello] world**', '[hello] **world**'],
+        ['Bold', 'a **bold**| b', 'a **bold****[text]** b'],
+        ['Italic', '***bo|th***', '**bo|th**'],
+        ['Italic', '**bold _in|ner_ more**', '**bold in|ner more**'],
+        ['Inline code', 'run `np|m i` now', 'run np|m i now'],
+        ['Strikethrough', '~~go|ne~~', 'go|ne'],
+    ])('%s on %s', async (label, before, after) => {
+        const parse = (marked: string): {end: number; start: number; value: string} => {
+            const caret = marked.indexOf('|');
+
+            return caret === -1 ? {end: marked.indexOf(']') - 1, start: marked.indexOf('['), value: marked.replace(/[[\]]/g, '')} : {end: caret, start: caret, value: marked.replace('|', '')};
+        };
+        const {end, start, value} = parse(before);
+        const Parent = (): React.JSX.Element => {
+            const [current, setCurrent] = React.useState(value);
+
+            return <MarkdownEditor onChangeText={setCurrent} value={current} />;
+        };
+        let tree: renderer.ReactTestRenderer | undefined;
+
+        renderer.act(() => {
+            tree = renderer.create(<Parent />);
+        });
+        renderer.act(() => tree!.root.findByType(TextInput).props.onSelectionChange({nativeEvent: {selection: {end, start}}}));
+        await renderer.act(async () => {
+            tree!.root.findAll(node => node.props.accessibilityLabel === label && typeof node.props.onPress === 'function')[0]!.props.onPress();
+        });
+
+        const input = tree!.root.findByType(TextInput).props;
+
+        expect({end: input.selection.end, start: input.selection.start, value: input.value}).toEqual(parse(after));
+    });
 });
