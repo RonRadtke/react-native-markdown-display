@@ -10,17 +10,20 @@ import {MarkdownEditor, type MarkdownEditorMode, type MarkdownEditorProps, type 
  * `RCTTextInputComponentView` on iOS (0.84 and 0.89):
  *
  * - A typed text and its caret are sent together, so both are handled before React renders the text.
+ * - React Native reuses its event objects: one that is read after its handler throws here.
  * - Android runs view commands before it mounts text, and those for a view that is not mounted yet right after it. A
  *   command sets its text without styles and then its selection. An input that gets the focus before its first layout
- *   moves its caret behind the text; the emulator reported that caret before or after the focus.
- * - iOS mounts first. A text set by JavaScript keeps the caret's distance to the end, and JavaScript is not told about
- *   carets it caused.
+ *   moves its caret behind the text; the emulator reported that caret before or after the focus. With the focus every
+ *   input reports a caret JavaScript was not told about.
+ * - iOS mounts first. A text set by JavaScript keeps the caret's distance to the end, a selection outside the text is
+ *   ignored, and JavaScript is not told about carets it caused, except for the first one of a new input. A tap on the
+ *   place where the caret already is reports the focus only.
  */
 interface NativeCommand {
     count: number;
     end: number;
     input: object;
-    kind: 'focus' | 'selection';
+    kind: 'blur' | 'focus' | 'selection';
     start: number;
     text: string | null | undefined;
 }
@@ -33,9 +36,11 @@ interface NativeView {
     start: number;
     styled: boolean;
     text: string;
+    /** The caret JavaScript was told last. */
+    told: MarkdownSelection;
 }
 
-type NativeEvent = {input: object} & ({kind: 'blur' | 'focus'} | {count: number; kind: 'change'; text: string} | {kind: 'select'; selection: MarkdownSelection});
+type NativeEvent = {input: object} & ({kind: 'blur' | 'focus' | 'submit'} | {count: number; kind: 'change'; text: string} | {kind: 'select'; selection: MarkdownSelection});
 
 const mockCommands: NativeCommand[] = [];
 
@@ -43,7 +48,14 @@ const mockNativeInput = () => {
     const {Component, createElement} = jest.requireActual('react');
 
     class NativeInput extends Component {
-        blur(): void {}
+        blur(): void {
+            const {default: state} = jest.requireActual('react-native/Libraries/Components/TextInput/TextInputState');
+
+            if (state.currentlyFocusedInput() === this) {
+                state.blurInput(this);
+                mockCommands.push({count: 0, end: -1, input: this, kind: 'blur', start: -1, text: null});
+            }
+        }
         /** As `TextInputState.focusTextInput`: the input counts as focused before the native side answers. */
         focus(): void {
             const {default: state} = jest.requireActual('react-native/Libraries/Components/TextInput/TextInputState');
@@ -73,17 +85,36 @@ const textOf = (node: renderer.ReactTestInstance | string): string => (typeof no
 
 const clamp = (offset: number, text: string): number => Math.min(Math.max(offset, 0), text.length);
 
+/** Calls a handler with an event that cannot be read afterwards. */
+const send = (handler: ((event: {nativeEvent: object}) => void) | undefined, nativeEvent: object): void => {
+    const event = {nativeEvent};
+
+    handler?.(event);
+    Object.defineProperty(event, 'nativeEvent', {
+        enumerable: true,
+        get: () => {
+            throw new Error('An event was read after its handler');
+        },
+    });
+};
+
 export interface DeviceOptions extends Partial<Omit<MarkdownEditorProps, 'mode' | 'onChangeText' | 'value'>> {
     /** When Android reports the caret of an input that gets the focus. */
     caretEvent?: 'after the focus' | 'before the focus';
     /** Text the parent sets in an effect of the first render. */
     draft?: string;
+    /** Whether the parent takes a typed text over in a later task. */
+    isLateParent?: boolean;
     mode?: MarkdownEditorMode;
+    /** Whether the native side ignores that JavaScript gives an input the focus. */
+    refusesFocus?: () => boolean;
     /** What the parent makes of a typed text; it keeps the text by default. */
     transform?: (next: string, previous: string) => string;
 }
 
 export interface Device {
+    /** Runs actions of the user whose events reach JavaScript in one task, before React renders any of them. */
+    batch: (actions: () => void) => void;
     isStyled: () => boolean;
     /** What the parent of the editor was told about the caret last. */
     lastReported: () => MarkdownSelection | null;
@@ -92,6 +123,8 @@ export interface Device {
     /** The text of the focused input with its native selection in brackets. */
     show: () => string;
     styledPieces: () => number;
+    /** Presses the return key of an input that does not take a line break. */
+    submit: () => void;
     switchMode: (mode: MarkdownEditorMode) => void;
     /** Taps into the last input that shows `text`, which focuses it. */
     tap: (text: string, offset?: number) => void;
@@ -104,8 +137,10 @@ export interface Device {
     value: () => string;
 }
 
-export const createDevice = (initial: string, {caretEvent = 'before the focus', draft, mode: initialMode = 'wysiwyg', onSelectionChange, transform = next => next, ...initialProps}: DeviceOptions = {}): Device => {
+export const createDevice = (initial: string, {caretEvent = 'before the focus', draft, isLateParent = false, mode: initialMode = 'wysiwyg', onSelectionChange, refusesFocus = () => false, transform = next => next, ...initialProps}: DeviceOptions = {}): Device => {
     let value = initial;
+    let isHeld = false;
+    let late: (() => void)[] = [];
     let setMode: (mode: MarkdownEditorMode) => void = () => undefined;
     let setProps: (props: typeof initialProps) => void = () => undefined;
     let reported: MarkdownSelection | null = null;
@@ -129,7 +164,15 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
             <MarkdownEditor
                 {...props}
                 mode={mode}
-                onChangeText={next => setCurrent(previous => transform(next, previous))}
+                onChangeText={next => {
+                    const commit = (): void => setCurrent(previous => transform(next, previous));
+
+                    if (isLateParent) {
+                        late.push(commit);
+                    } else {
+                        commit();
+                    }
+                }}
                 onSelectionChange={event => {
                     reported = event.nativeEvent.selection;
                     onSelectionChange?.(event);
@@ -175,6 +218,10 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
         const view = views.get(input)!;
         const next = {end: clamp(end, view.text), start: clamp(start, view.text)};
 
+        if (!isAndroid && !isUser && Math.max(start, end) > view.text.length) {
+            return;
+        }
+
         if (next.start === view.start && next.end === view.end) {
             return;
         }
@@ -183,6 +230,7 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
         view.end = next.end;
 
         if (isUser || (isAndroid && focused === input)) {
+            view.told = next;
             events.push({input, kind: 'select', selection: next});
         }
     };
@@ -233,6 +281,13 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
         if (!isCaretFirst) {
             select();
         }
+
+        const view = views.get(input)!;
+
+        if (isAndroid && (view.told.start !== view.start || view.told.end !== view.end)) {
+            view.told = {end: view.end, start: view.start};
+            events.push({input, kind: 'select', selection: view.told});
+        }
     };
     const focusByCode = (input: object): void => {
         const {hasLayout, text} = views.get(input)!;
@@ -251,9 +306,14 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
                 continue;
             }
 
-            if (kind === 'focus') {
+            if (kind === 'blur') {
+                if (focused === input) {
+                    focused = null;
+                    events.push({input, kind: 'blur'});
+                }
+            } else if (kind === 'focus') {
                 // A disabled view does not take the focus.
-                if (hostOf(input).props.editable !== false) {
+                if (hostOf(input).props.editable !== false && !refusesFocus()) {
                     focusByCode(input);
                 }
             } else if (isAndroid ? count >= view.count : count === view.count) {
@@ -286,7 +346,11 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
             if (!view) {
                 const caret = isAndroid ? 0 : text.length;
 
-                views.set(input, {count: 0, end: caret, hasLayout: false, mounted: text, start: caret, styled: true, text});
+                views.set(input, {count: 0, end: caret, hasLayout: false, mounted: text, start: caret, styled: true, text, told: {end: caret, start: caret}});
+
+                if (!isAndroid && host.props.selection && host.props.selection.end <= text.length) {
+                    moveSelection(input, host.props.selection.start, host.props.selection.end, true);
+                }
 
                 if (host.props.autoFocus) {
                     focusByCode(input);
@@ -320,17 +384,23 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
         const {props: handlers} = hostOf(event.input);
 
         if (event.kind === 'change') {
-            handlers.onChange({nativeEvent: {eventCount: event.count, text: event.text}});
+            send(handlers.onChange, {eventCount: event.count, text: event.text});
         } else if (event.kind === 'select') {
-            handlers.onSelectionChange({nativeEvent: {selection: event.selection}});
+            send(handlers.onSelectionChange, {selection: event.selection});
         } else if (event.kind === 'focus') {
-            handlers.onFocus({nativeEvent: {}});
+            send(handlers.onFocus, {});
+        } else if (event.kind === 'submit') {
+            send(handlers.onSubmitEditing, {});
         } else {
-            handlers.onBlur({nativeEvent: {}});
+            send(handlers.onBlur, {});
         }
     };
     /** Lets the native side run what JavaScript sent and JavaScript the events of it, until nothing is left. */
     const settle = (): void => {
+        if (isHeld) {
+            return;
+        }
+
         for (let round = 0; round < 20; round += 1) {
             const commands = mockCommands.splice(0);
 
@@ -352,11 +422,15 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
             const sent = events;
             events = [];
 
-            if (sent.length === 0 && mockCommands.length === 0) {
+            if (sent.length > 0) {
+                renderer.act(() => sent.forEach(deliver));
+            } else if (late.length > 0) {
+                const commits = late;
+                late = [];
+                renderer.act(() => commits.forEach(commit => commit()));
+            } else if (mockCommands.length === 0) {
                 return;
             }
-
-            renderer.act(() => sent.forEach(deliver));
         }
 
         throw new Error('The inputs never settled');
@@ -365,6 +439,12 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
     settle();
 
     return {
+        batch: actions => {
+            isHeld = true;
+            actions();
+            isHeld = false;
+            settle();
+        },
         isStyled: () => focusedView().styled,
         lastReported: () => reported,
         press: async label => {
@@ -384,6 +464,10 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
             return `${text.slice(0, start)}[${text.slice(start, end)}]${text.slice(end)}`;
         },
         styledPieces: () => hosts().reduce((sum, host) => sum + host.findAll(node => (node.type as unknown) === 'Text' && Boolean(node.props.style)).length, 0),
+        submit: () => {
+            events.push({input: focused!, kind: 'submit'});
+            settle();
+        },
         switchMode: mode => {
             renderer.act(() => setMode(mode));
             settle();
@@ -409,8 +493,8 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
                 view.text = view.text.slice(0, view.start) + character + view.text.slice(view.end);
                 view.start = caret;
                 view.end = caret;
+                view.told = {end: caret, start: caret};
                 view.count += 1;
-                view.mounted = null;
                 events.push({count: view.count, input, kind: 'change', text: view.text}, {input, kind: 'select', selection: {end: caret, start: caret}});
                 settle();
             }

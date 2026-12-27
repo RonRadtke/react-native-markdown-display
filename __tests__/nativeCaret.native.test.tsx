@@ -211,3 +211,178 @@ describe.each(['before the focus', 'after the focus'] as const)('an input the ed
         expect(device.value()).toBe(`Intro\n\n${TABLE.replace('C', 'XC')}\n\nAfter`);
     });
 });
+
+describe('events that arrive before React has rendered', () => {
+    const value = `Intro\n\n${TABLE}\n\nAfter`;
+
+    test('the caret of a cell does not come after the one of the text the user moved to', async () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        await device.press('row 2, column 2');
+        device.type('3');
+        device.batch(() => {
+            device.select(0);
+            device.tap('After', 2);
+        });
+        expect(device.lastReported()).toEqual({end: value.length - 2, start: value.length - 2});
+
+        await device.press('Bold');
+        expect(device.value()).toBe(`Intro\n\n${TABLE.replace('2', '23')}\n\nAf**text**ter`);
+    });
+
+    test('Tab right after typing in a cell leaves the next cell as it is', async () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        device.batch(() => device.type('X\t'));
+        expect(device.value()).toBe(value.replace('C', 'CX'));
+        expect(device.show()).toBe('2[]');
+
+        device.batch(() => device.type('YZ'));
+        expect(device.value()).toBe(value.replace('C', 'CX').replace('2', '2YZ'));
+    });
+
+    test('Enter right after typing in a cell adds a row, and Bold goes into the new one', async () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        device.batch(() => {
+            device.type('X');
+            device.submit();
+        });
+        await device.press('Bold');
+
+        expect(device.value().split('\n').slice(4, 6)).toEqual(['| CX | 2 |', '|**text**  |  |']);
+    });
+
+    test('typing quickly keeps the order of the characters', () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        device.tap('Intro', 2);
+        device.batch(() => device.type('XYZ'));
+
+        expect(device.value()).toBe(value.replace('Intro', 'InXYZtro'));
+    });
+});
+
+describe('a parent that takes the text over in a later task', () => {
+    test('keeps the order of the characters typed in a cell and hears the right caret', async () => {
+        const device = createDevice(TABLE, {isLateParent: true, tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        device.type('XYZ');
+
+        expect(device.value()).toBe(TABLE.replace('C', 'CXYZ'));
+        expect(device.show()).toBe('CXYZ[]');
+        expect(device.lastReported()).toEqual({end: TABLE.indexOf('C') + 4, start: TABLE.indexOf('C') + 4});
+    });
+
+    test('keeps a space typed at the end of a cell', async () => {
+        const device = createDevice(TABLE, {isLateParent: true, tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        device.type(' D');
+
+        expect(device.value()).toBe(TABLE.replace('C', 'C D'));
+    });
+
+    test('puts the text of a cell back when it is rejected', async () => {
+        const device = createDevice(TABLE, {isLateParent: true, tableEditing: 'grid', transform: (next, previous) => (next.includes('#') ? previous : next)});
+
+        await device.press('row 2, column 1');
+        device.type('#');
+        expect(device.value()).toBe(TABLE);
+
+        device.type('X');
+        expect(device.value()).toBe(TABLE.replace('C', 'CX'));
+    });
+});
+
+// iOS sends no selection event for a caret that is already there.
+describe('a command goes to where the caret is', () => {
+    const value = `Intro\n\n${TABLE}\n\nAfter`;
+
+    test('after a tap at the end of another text', async () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        device.tap('Intro', 2);
+        device.tap('After');
+        expect(device.lastReported()).toEqual({end: value.length, start: value.length});
+
+        await device.press('Bold');
+        expect(device.value()).toBe(`${value}**text**`);
+    });
+
+    test('after a cell was opened', async () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        device.tap('Intro', 2);
+        await device.press('row 2, column 1');
+        await device.press('Bold');
+
+        expect(device.value()).toBe(value.replace('C', 'C**text**'));
+    });
+
+    test('after Tab left the table', async () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        await device.press('row 2, column 2');
+        device.type('\t');
+        await device.press('Bold');
+
+        expect(device.value()).toBe(`Intro\n\n${TABLE}\n\n**text**After`);
+    });
+
+    test('after "Edit as markdown", also while a text beside the table has the focus', async () => {
+        const device = createDevice(value, {tableEditing: 'grid'});
+
+        await device.press('row 2, column 1');
+        await device.press('Edit table as markdown');
+        await device.press('Bold');
+        expect(device.value()).toBe(value.replace('C', '**text**C'));
+
+        const other = createDevice(value, {tableEditing: 'grid'});
+
+        await other.press('row 2, column 1');
+        other.tap('Intro', 2);
+        await other.press('Edit table as markdown');
+        await other.press('Bold');
+        expect(other.value()).toBe(value.replace('C', '**text**C'));
+    });
+});
+
+test('a focus the native side refuses does not take the caret of a tap later on', () => {
+    const now = jest.spyOn(Date, 'now');
+    let isRefusing = false;
+    const device = createDevice('one two', {mode: 'plaintext', refusesFocus: () => isRefusing});
+
+    device.tap('one two', 3);
+    isRefusing = true;
+    now.mockReturnValue(1_000_000);
+    device.switchMode('wysiwyg');
+    isRefusing = false;
+    now.mockReturnValue(1_010_000);
+    device.tap('one two', 5);
+    now.mockRestore();
+
+    expect(device.show()).toBe('one t[]wo');
+    expect(device.lastReported()).toEqual({end: 5, start: 5});
+});
+
+test('a command mounts only the styled lines it changes', async () => {
+    const device = createDevice('**one**\n**two**\n**three**');
+    const pieces = (): readonly object[] => device.tree.root.findAll(node => (node.type as unknown) === 'Text' && Boolean(node.props.style)).map(node => node.parent!.instance as object);
+
+    device.tap('**one**\n**two**\n**three**');
+
+    const before = pieces();
+
+    device.select(0, 7);
+    await device.press('Quote');
+
+    const kept = pieces().filter(piece => before.includes(piece)).length;
+
+    expect(device.value()).toContain('> **one**');
+    // Android needs the changed text without styles first (see `MarkdownStyledTextInput`).
+    expect(kept).toBeGreaterThanOrEqual(Platform.OS === 'android' ? 0 : 6);
+});

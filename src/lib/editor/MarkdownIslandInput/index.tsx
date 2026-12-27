@@ -6,7 +6,7 @@ import MarkdownTableEditor, {type MarkdownTableCellInputProps, MarkdownTableIsla
 import styles from './style';
 import {buildMarkdownEditorModel, type MarkdownSpanOptions} from '../utils/markdownSpans';
 import {findTables, type MarkdownTable} from '../utils/tableModel';
-import {refocus} from '../utils/useRefocus';
+import {hasFocus, refocus, toSelectionEvent} from '../utils/useRefocus';
 
 import type {MarkdownInputInstance, MarkdownRefComponent, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextInputProps, MarkdownTableExitDirection} from '../types';
 
@@ -274,7 +274,9 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
     const resplit = useRef<ReturnType<typeof setTimeout> | null>(null);
     /** Where the text typed last lies in the value it was sent in, until that is rendered: its caret arrives before. */
     const typedRange = useRef<{end: number; innerStart: number; key: string} | null>(null);
-    /** The last selection event of an input, sent again when a grid edit moves the caret. */
+    /** The caret the parent knows, or was told since the last render. */
+    const knownCaret = useRef(selection.start);
+    /** The last selection event of an input, sent again when something else moves the caret. */
     const caretEvent = useRef<MarkdownSelectionChangeEvent | null>(null);
     const identity = useMemo(() => (tableIds.value !== value || tableIds.head !== head || tableIds.tail !== tail ? carryIds(tableIds, value, head, tail) : tableIds), [head, tableIds, tail, value]);
 
@@ -364,15 +366,18 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
     }, [proseWithCaret, repoint]);
 
     useLayoutEffect(() => {
+        knownCaret.current = selection.start;
         typedRange.current = null;
     });
 
-    // "Edit as markdown" and Tab out of a grid move the focus into a prose input once it is mounted.
-    useEffect(() => {
-        if (pendingCaret !== null) {
-            refocus(inputs.current.get(findProse(pendingCaret)) ?? null);
-        }
-    });
+    /** Tells the parent a selection in offsets of the whole value. */
+    const sendCaret = (event: Parameters<typeof toSelectionEvent>[0], next: MarkdownSelection): void => {
+        const sent = toSelectionEvent(event, next);
+
+        caretEvent.current = sent;
+        knownCaret.current = next.start;
+        onSelectionChange?.(sent);
+    };
 
     /** Whether these islands are tables of the whole value: an open code fence in the focused input takes the ones after it once that input is left. */
     const areTables = (candidates: readonly IslandSegment[]): boolean => {
@@ -387,6 +392,15 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
         repoint();
         setFocused({head: segment.start, key: segment.key, lead: segment.lead, split, tail: value.length - segment.end, trail: segment.trail, value});
         onFocus?.(event);
+
+        const end = segment.innerStart + segment.inner.length;
+        const contains = (offset: number): boolean => offset >= segment.innerStart && offset <= end;
+        const caret = pendingCaret !== null && contains(pendingCaret) ? pendingCaret : contains(knownCaret.current) ? null : end;
+
+        // The caret is where `proseSelection` put it before the focus. If the user tapped there, no input reports it.
+        if (caret !== null) {
+            reportSelection(event, caret, caret);
+        }
     };
 
     const handleProseBlur = (segment: ProseSegment, event: Parameters<NonNullable<typeof onBlur>>[0]): void => {
@@ -406,13 +420,27 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
     };
 
     /** A prose input reports its caret: the grid that had the caret stops holding it. */
-    const reportSelection = (event: MarkdownSelectionChangeEvent, start: number, end: number): void => {
+    const reportSelection = (event: Parameters<typeof toSelectionEvent>[0], start: number, end: number): void => {
         setActiveTable(null);
         setPendingCaret(null);
-        caretEvent.current = event;
-        // The spread keeps the event's fields; the selection is moved into the whole value.
-        onSelectionChange?.({...event, nativeEvent: {...event.nativeEvent, selection: {end, start}}});
+        sendCaret(event, {end, start});
     };
+
+    // "Edit as markdown" and Tab out of a grid move the focus into a prose input once it is mounted.
+    useEffect(() => {
+        const input = pendingCaret === null ? undefined : inputs.current.get(findProse(pendingCaret));
+
+        if (pendingCaret === null || !input) {
+            return;
+        }
+
+        // An input that has the focus reports neither that nor the caret it was given.
+        if (hasFocus(input) && caretEvent.current) {
+            reportSelection(caretEvent.current, pendingCaret, pendingCaret);
+        } else {
+            refocus(input);
+        }
+    });
 
     if (!split) {
         const plainSelection: MarkdownSelection = pendingCaret === null ? selection : {end: pendingCaret, start: pendingCaret};
@@ -485,7 +513,7 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
             const caret = {end: offsetAfterEdit(segment, text, selection.end), start: offsetAfterEdit(segment, text, selection.start)};
 
             if (event && (caret.start !== selection.start || caret.end !== selection.end)) {
-                onSelectionChange?.({...event, nativeEvent: {...event.nativeEvent, selection: caret}});
+                sendCaret(event, caret);
             } else if (selection.start >= end) {
                 setActiveTable(id);
             }
@@ -564,8 +592,7 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
                                     const {end, start} = event.nativeEvent.selection;
 
                                     setActiveTable(segment.id);
-                                    caretEvent.current = event;
-                                    onSelectionChange?.({...event, nativeEvent: {...event.nativeEvent, selection: {end: segment.offset + end, start: segment.offset + start}}});
+                                    sendCaret(event, {end: segment.offset + end, start: segment.offset + start});
                                 }}
                                 selection={{end: selection.end - segment.offset, start: selection.start - segment.offset}}
                                 style={styles.island}

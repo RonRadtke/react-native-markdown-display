@@ -46,8 +46,11 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
     const [openMenuIndex, setOpenMenuIndex] = useState<number | null>(null);
 
     const {acceptCaret, moveCaret, selection: normalizedSelection, settleCaret} = useCaret(value, selection);
-    const inputRef = useRef<MarkdownInputInstance | null>(null);
-    const setInputRef = useForwardedInputRef(ref, inputRef);
+    const ownRef = useRef<MarkdownInputInstance | null>(null);
+    const setInputRef = useForwardedInputRef(ref, ownRef);
+    // A custom `inputComponent` gets an object ref as it is.
+    const inputRef = ref && typeof ref !== 'function' ? ref : ownRef;
+    const forwardedRef = typeof ref === 'function' ? setInputRef : inputRef;
     const {isRefocusing, restoreCaret} = useRefocusedCaret(inputRef, {...textInputProps, selection: normalizedSelection});
     const disabled = textInputProps.editable === false || textInputProps.readOnly === true;
     const latest = useCommittedValue({disabled, normalizedSelection, onChangeText, onCommand, resolveCommandPayload, value});
@@ -186,7 +189,7 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
                     })}
                 </View>
             ) : null}
-            {InputComponent ? <InputComponent {...inputProps} ref={setInputRef} /> : <TextInput {...inputProps} ref={setInputRef} />}
+            {InputComponent ? <InputComponent {...inputProps} ref={forwardedRef} /> : <TextInput {...inputProps} ref={forwardedRef} />}
         </View>
     );
 });

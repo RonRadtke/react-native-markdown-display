@@ -207,6 +207,28 @@ describe('MarkdownTextInput', () => {
         expect(input.props.placeholder).toBe('Write here');
     });
 
+    test('hands an object ref to a custom input component as it is', () => {
+        const refs: unknown[] = [];
+        const CustomInput = React.forwardRef<TextInput, MarkdownManagedTextInputProps>(function CustomInput(props, ref) {
+            refs.push(ref);
+
+            return <TextInput {...props} ref={ref} />;
+        });
+        const own = React.createRef<TextInput>();
+
+        renderer.act(() => {
+            renderer.create(<MarkdownTextInput inputComponent={CustomInput} onChangeText={() => {}} ref={own} value="Hello" />);
+        });
+        expect(refs.every(ref => ref === own)).toBe(true);
+        expect(own.current).not.toBeNull();
+
+        refs.length = 0;
+        renderer.act(() => {
+            renderer.create(<MarkdownTextInput inputComponent={CustomInput} onChangeText={() => {}} value="Hello" />);
+        });
+        expect(refs.every(ref => typeof ref === 'object' && ref !== null && 'current' in ref)).toBe(true);
+    });
+
     test('renders JSX toolbar labels', () => {
         let tree: renderer.ReactTestRenderer | undefined;
 

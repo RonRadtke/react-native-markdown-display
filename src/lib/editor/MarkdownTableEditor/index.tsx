@@ -6,12 +6,17 @@ import {darkPalette, lightPalette} from '../MarkdownStyledTextInput/style';
 import styles from './style';
 import {buildMarkdownEditorModel, type MarkdownEditorLine, type MarkdownSpanOptions, type MarkdownStyledRun, type MarkdownStyleKey} from '../utils/markdownSpans';
 import {addTableColumn, addTableRow, fillTableCells, findTables, LINE_BREAK_RE, type MarkdownTable, type MarkdownTableAlignment, type MarkdownTableCell, type MarkdownTableEdit, removeTableColumn, removeTableRow, setTableAlignment, setTableCell, splitTableTsv, toTableCellMarkdown} from '../utils/tableModel';
+import {toSelectionEvent} from '../utils/useRefocus';
 
 import type MarkdownIt from 'markdown-it';
 import type {MarkdownInputInstance, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextStyles, MarkdownTableEditorProps} from '../types';
 
 interface ActiveCell {
     column: number;
+    /** The last event of the input that had a caret. */
+    event: MarkdownSelectionChangeEvent | null;
+    /** Whether the parent knows `selection`. That waits for the render: a typed text and its caret arrive together, before the value shows where the cell is. */
+    isReported: boolean;
     /** Whether the cell shows the live input (false once it lost focus: the cell stays selected for the actions). */
     live: boolean;
     row: number;
@@ -19,10 +24,10 @@ interface ActiveCell {
     reported: MarkdownSelection | null;
     /** The same selection in the input's own text. */
     selection: MarkdownSelection | null;
-    /** The event of `selection` until it is reported, which waits for the render: a typed text and its caret arrive together, before the value shows where the cell is. */
-    unreported: MarkdownSelectionChangeEvent | null;
     /** The input's own text: markdown trims cells, so deriving it from the source would eat a typed trailing space. */
     text: string;
+    /** The text typed last with its caret, until the parent commits it: a parent that does so later first sets the input back. */
+    typed: {selection: MarkdownSelection | null; text: string} | null;
 }
 
 /** A markdown text parsed once for all its grids. */
@@ -133,7 +138,7 @@ type GridAction = 'add-row' | 'add-column' | 'remove-row' | 'remove-column' | 'a
 interface GridHandlers {
     blur: (cell: ActiveCell, event: Parameters<NonNullable<TextInputProps['onBlur']>>[0]) => void;
     changeText: (cell: ActiveCell, text: string) => void;
-    focus: (event: Parameters<NonNullable<TextInputProps['onFocus']>>[0]) => void;
+    focus: (cell: ActiveCell, event: Parameters<NonNullable<TextInputProps['onFocus']>>[0]) => void;
     keyPress: (cell: ActiveCell, event: Parameters<NonNullable<TextInputProps['onKeyPress']>>[0]) => void;
     moveDown: (row: number, column: number) => void;
     run: (action: GridAction, row: number, column: number) => void;
@@ -197,7 +202,7 @@ const GridView = React.memo(function GridView({active, cellInputProps, dark, edi
 
             return (
                 <View key={column} role={role} style={cellStyle}>
-                    <TextInput {...cellInputProps} accessibilityLabel={label} autoFocus multiline onBlur={event => handlers.blur(cell, event)} onChangeText={text => handlers.changeText(cell, text)} onFocus={handlers.focus} onKeyPress={event => handlers.keyPress(cell, event)} onSelectionChange={event => handlers.selectionChange(cell, event)} onSubmitEditing={() => handlers.moveDown(cell.row, cell.column)} ref={inputRef} scrollEnabled={false} selection={liveSelection} style={[baseText, styles.cellInput]} submitBehavior="submit" value={cell.text} />
+                    <TextInput {...cellInputProps} accessibilityLabel={label} autoFocus multiline onBlur={event => handlers.blur(cell, event)} onChangeText={text => handlers.changeText(cell, text)} onFocus={event => handlers.focus(cell, event)} onKeyPress={event => handlers.keyPress(cell, event)} onSelectionChange={event => handlers.selectionChange(cell, event)} onSubmitEditing={() => handlers.moveDown(cell.row, cell.column)} ref={inputRef} scrollEnabled={false} selection={liveSelection} style={[baseText, styles.cellInput]} submitBehavior="submit" value={cell.text} />
                 </View>
             );
         }
@@ -304,27 +309,38 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
     );
     const [active, setActive] = useState<ActiveCell | null>(null);
     const latest = useRef({onKeyPress, options, props, table});
+    /** What was sent since the last render: the next event of the input can arrive before it. */
+    const sentValue = useRef<string | null>(null);
+    const sentText = useRef<{column: number; row: number; text: string} | null>(null);
 
     useLayoutEffect(() => {
         latest.current = {onKeyPress, options, props, table};
+        sentValue.current = null;
+        sentText.current = null;
     });
 
     const handlers = useMemo<GridHandlers>(() => {
         // Called from events only, after the layout effect stored the props of the last render.
-        const current = (): {options: MarkdownSpanOptions; props: MarkdownTableEditorProps; table: MarkdownTable} => ({...latest.current, table: latest.current.table!});
+        const current = (): {options: MarkdownSpanOptions; props: MarkdownTableEditorProps; table: MarkdownTable} => {
+            const {options: currentOptions, props: currentProps, table: currentTable} = latest.current;
+            const sent = sentValue.current;
+
+            return sent === null ? {options: currentOptions, props: currentProps, table: currentTable!} : {options: currentOptions, props: {...currentProps, value: sent}, table: findTables(sent, currentOptions)[currentProps.tableIndex] ?? currentTable!};
+        };
         /** Returns false for an edit after which markdown-it would not see the intended table; it is not written. */
         const commit = (edit: MarkdownTableEdit): boolean => {
             const {props: currentProps} = current();
 
             if (edit.status !== 'failed' && edit.value !== currentProps.value) {
+                sentValue.current = edit.value;
                 currentProps.onChangeText(edit.value);
             }
 
             return edit.status !== 'failed';
         };
         /** Applies what the input of a cell sent, unless that cell was left in the meantime. */
-        const updateCell = (cell: ActiveCell, change: Partial<ActiveCell>): void => setActive(currentCell => (currentCell && currentCell.row === cell.row && currentCell.column === cell.column ? {...currentCell, ...change} : currentCell));
-        const select = (row: number, column: number): void => setActive({column, live: true, reported: null, row, selection: null, text: cellAt(current().table, row, column)?.markdown ?? '', unreported: null});
+        const updateCell = (cell: ActiveCell, change: (currentCell: ActiveCell) => Partial<ActiveCell>): void => setActive(currentCell => (currentCell && currentCell.row === cell.row && currentCell.column === cell.column ? {...currentCell, ...change(currentCell)} : currentCell));
+        const select = (row: number, column: number): void => setActive({column, event: null, isReported: true, live: true, reported: null, row, selection: null, text: cellAt(current().table, row, column)?.markdown ?? '', typed: null});
 
         const moveDown = (row: number, column: number): void => {
             const {options: currentOptions, props: currentProps, table: currentTable} = current();
@@ -360,13 +376,16 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
 
         return {
             blur: (cell, event) => {
-                setActive(currentCell => (currentCell && currentCell.row === cell.row && currentCell.column === cell.column ? {...currentCell, live: false} : currentCell));
+                // The input that gets the focus reports its caret now; the one of this cell would come after it.
+                updateCell(cell, () => ({isReported: true, live: false}));
                 current().props.onBlur?.(event);
             },
             changeText: (cell, text) => {
                 const {options: currentOptions, props: currentProps, table: currentTable} = current();
                 // Only what the change inserted counts: the cell's own text may hold a tab.
-                const {inserted, removed, start} = textChange(cell.text, text);
+                const sent = sentText.current;
+                const before = sent && sent.row === cell.row && sent.column === cell.column ? sent.text : cell.text;
+                const {inserted, removed, start} = textChange(before, text);
 
                 if (inserted === '\t') {
                     moveRight(cell.row, cell.column);
@@ -379,20 +398,28 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
                     const first = values[0]!;
                     const last = values[values.length - 1]!;
 
-                    first[0] = cell.text.slice(0, start) + first[0]!;
-                    last[last.length - 1] = last[last.length - 1]! + cell.text.slice(start + removed);
+                    first[0] = before.slice(0, start) + first[0]!;
+                    last[last.length - 1] = last[last.length - 1]! + before.slice(start + removed);
                     commit(fillTableCells(currentProps.value, currentTable, cell.row, cell.column, values, currentOptions));
                 } else {
                     // Without a tab a paste belongs to this cell, which holds no line breaks. A spreadsheet cell copied on its own may come in quotes.
                     const values = inserted.startsWith('"') ? splitTableTsv(inserted) : [];
                     const pasted = values.length === 1 ? values[0]![0]! : inserted;
-                    const line = cell.text.slice(0, start) + pasted.replace(LINE_BREAK_RE, ' ') + cell.text.slice(start + removed);
+                    const line = before.slice(0, start) + pasted.replace(LINE_BREAK_RE, ' ') + before.slice(start + removed);
 
-                    updateCell(cell, {text: line});
+                    sentText.current = {column: cell.column, row: cell.row, text: line};
+                    updateCell(cell, () => ({text: line, typed: {selection: null, text: line}}));
                     commit(setTableCell(currentProps.value, currentTable, cell.row, cell.column, line, currentOptions));
                 }
             },
-            focus: event => current().props.onFocus?.(event),
+            focus: (cell, event) => {
+                // A new input has its caret at the end, and not every platform reports that.
+                const end = {end: cell.text.length, start: cell.text.length};
+                const copy = toSelectionEvent(event, end);
+
+                updateCell(cell, ({selection: known}) => (known ? {} : {event: copy, isReported: false, selection: end}));
+                current().props.onFocus?.(event);
+            },
             keyPress: (cell, event) => {
                 latest.current.onKeyPress?.(event);
 
@@ -432,7 +459,9 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
             selectionChange: (cell, event) => {
                 const {end, start} = event.nativeEvent.selection;
 
-                updateCell(cell, {selection: {end, start}, unreported: event});
+                const copy = toSelectionEvent(event, {end, start});
+
+                updateCell(cell, ({typed}) => ({event: copy, isReported: false, selection: {end, start}, typed: typed && {...typed, selection: typed.selection ?? {end, start}}}));
             },
         };
     }, []);
@@ -441,24 +470,28 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
     if (active && (!table || active.row >= table.rows.length || active.column >= table.alignments.length)) {
         setActive(null);
     } else if (active && table && toTableCellMarkdown(active.text) !== (cellAt(table, active.row, active.column)?.markdown ?? '')) {
-        setActive({...active, text: cellAt(table, active.row, active.column)?.markdown ?? ''});
+        const source = cellAt(table, active.row, active.column)?.markdown ?? '';
+        const typed = active.typed && toTableCellMarkdown(active.typed.text) === source ? active.typed : null;
+
+        // A parent that commits the typed text later: the input gets it back with its caret.
+        setActive({...active, ...(typed?.selection ? {isReported: false, selection: typed.selection} : null), text: typed?.text ?? source});
     } else if (active?.live && !editable) {
         // Locking the grid closes its live cell; still live when it is unlocked, the cell would mount an input that takes the focus.
         setActive({...active, live: false});
     }
 
     useLayoutEffect(() => {
-        if (!active?.selection || !active.unreported || !table) {
+        if (!active?.selection || !active.event || active.isReported || !table) {
             return;
         }
 
-        const {column, row, selection: own, text, unreported} = active;
+        const {column, event, row, selection: own, text, typed} = active;
         const reported = {end: sourceOffset(table, row, column, text, own.end), start: sourceOffset(table, row, column, text, own.start)};
+        const isCommitted = typed !== null && toTableCellMarkdown(typed.text) === cellAt(table, row, column)?.markdown;
 
         // eslint-disable-next-line react-hooks/set-state-in-effect -- marks the event as reported; the parent renders for it anyway
-        setActive({...active, reported, unreported: null});
-        // The spread keeps the event's fields; the selection is moved into the whole value.
-        props.onSelectionChange?.({...unreported, nativeEvent: {...unreported.nativeEvent, selection: reported}});
+        setActive({...active, isReported: true, reported, typed: isCommitted ? null : typed});
+        props.onSelectionChange?.(toSelectionEvent(event, reported));
     }, [active, props, table]);
 
     if (!table) {

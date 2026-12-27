@@ -636,6 +636,7 @@ Limitations of grid editing:
 
 - A selection cannot cross a table boundary: selecting or copying the whole message across a table needs plain-text mode.
 - React Native's multiline `TextInput` offers no reliable Backspace event at caret 0 on iOS (from reading its sources; not checked on a device), so there is no Backspace or arrow-key move from prose into a table. Moving between prose and grids uses visible controls: tap a cell or a prose input, Tab after the last cell, "Edit as markdown".
+- On Android the Tab key of a hardware keyboard leaves the cell instead of moving to the next one: the system moves the focus itself (seen on an emulator).
 - Tables inside blockquotes and lists stay styled source.
 - Each prose input is styled on its own text: a reference link whose definition sits in another prose input is not styled as a link (the value is not affected).
 - While grids are shown, `onContentSizeChange` is not reported, so `compactMaxHeight` does not follow their height.

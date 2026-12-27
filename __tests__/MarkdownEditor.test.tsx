@@ -429,6 +429,25 @@ describe('MarkdownEditor', () => {
         expect(focused).toHaveLength(1);
     });
 
+    test('moves the focus to a rich input whose handle only has a focus method', () => {
+        const focus = jest.fn();
+        const RichInput = React.forwardRef<TextInput, React.ComponentProps<typeof MarkdownStyledTextInput>>(function RichInput(props, ref) {
+            React.useImperativeHandle(ref, () => ({focus}) as unknown as TextInput);
+
+            return <TextInput {...props} />;
+        });
+        const render = (mode: MarkdownEditorMode): React.JSX.Element => <MarkdownEditor mode={mode} onChangeText={jest.fn()} richInputComponent={RichInput} value="hello" />;
+        let tree: renderer.ReactTestRenderer | undefined;
+
+        renderer.act(() => {
+            tree = renderer.create(render('plaintext'));
+        });
+        renderer.act(() => tree!.root.findByType(TextInput).props.onFocus({nativeEvent: {}}));
+        renderer.act(() => tree!.update(render('wysiwyg')));
+
+        expect(focus).toHaveBeenCalledTimes(1);
+    });
+
     test.each([
         ['Bold', 'a **bo|ld** b', 'a bo|ld b'],
         ['Bold', 'a **bold text| here** b', 'a bold text| here b'],

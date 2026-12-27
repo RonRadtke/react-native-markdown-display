@@ -4,7 +4,7 @@ import {Platform, type StyleProp, StyleSheet, Text, TextInput, type TextInputPro
 import {darkPalette, decorations, lightPalette} from './style';
 import {buildMarkdownEditorModel, keepLineKeys, type MarkdownEditorLine, type MarkdownStyleKey} from '../utils/markdownSpans';
 import {useForwardedInputRef} from '../utils/useForwardedInputRef';
-import {refocus, useRefocusedCaret} from '../utils/useRefocus';
+import {refocus, setNativeSelection, useRefocusedCaret} from '../utils/useRefocus';
 
 import type {MarkdownEditorColorScheme, MarkdownInputInstance, MarkdownRefComponent, MarkdownStyledTextInputProps, MarkdownStyledTextOptions, MarkdownStyledTextStyles} from '../types';
 
@@ -144,19 +144,26 @@ const MarkdownStyledTextInput: MarkdownRefComponent<MarkdownStyledTextInputProps
         setSurface({generation: surface.generation + (rejected ? 1 : 0), nativeText: rejected ? value : surface.pending.sent, pending: null, restoreFocus: rejected && surface.pending.focused, wasFocused: surface.wasFocused && !rejected});
     }
 
-    // React Native sends a text and its selection together only for `value`. With children, Android sets the selection in
-    // the old text, and iOS moves the caret with the end of the text when `selection` stays the same. A changed text
+    // The text was changed by something else than typing. Before the first focus there is no caret to keep.
+    const isReplaced = surface.wasFocused && surface.nativeText !== value;
+    // Android runs view commands before it mounts text, so a selection sent for a text the native input does not have
+    // yet lands in the old one. React Native sends text and selection together only for `value`; a changed text
     // therefore goes out as `value` first and is styled by the commit that follows in the same task. Before the first
-    // focus there is no caret to keep, and on Android the input may not be mounted yet: the text would then arrive after
-    // the styling.
-    const isReplacingText = surface.wasFocused && surface.nativeText !== value;
+    // focus the input may not be mounted yet: the text would then arrive after the styling.
+    const isReplacingText = isReplaced && Platform.OS === 'android';
+    const {selection} = textInputProps;
 
     useLayoutEffect(() => {
-        if (isReplacingText) {
-            // eslint-disable-next-line react-hooks/set-state-in-effect -- the second commit is the point: TextInput sends its command from an effect of the first
+        if (isReplaced) {
+            // iOS mounts the text first and moves the caret with the end of the text; React Native does not send a `selection` that stayed the same.
+            if (!isReplacingText && selection) {
+                setNativeSelection(inputRef.current, selection);
+            }
+
+            // eslint-disable-next-line react-hooks/set-state-in-effect -- on Android the second commit is the point: TextInput sends its command from an effect of the first
             setSurface(current => ({...current, nativeText: value}));
         }
-    }, [isReplacingText, value]);
+    }, [isReplaced, isReplacingText, selection, value]);
 
     useLayoutEffect(() => {
         if (surface.restoreFocus) {
