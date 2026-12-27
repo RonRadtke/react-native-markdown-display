@@ -48,6 +48,31 @@ const act = (callback: () => void): void => {
 /** The mocked `TextInput.focus` is shared by all instances; its contexts tell which inputs were focused. */
 const focusedInputs = (): jest.Mock['mock']['contexts'] => (TextInput.prototype.focus as jest.Mock).mock.contexts;
 
+const cellButton = (tree: renderer.ReactTestRenderer, label: string, grid = 0): renderer.ReactTestInstance => tree.root.findAllByType(MarkdownTableEditor)[grid]!.find(node => node.props.accessibilityLabel === label && typeof node.props.onPress === 'function');
+
+/** The prose input mounted with this native instance; undefined once it is unmounted. */
+const mounted = (tree: renderer.ReactTestRenderer, instance: object): renderer.ReactTestInstance | undefined => prose(tree).find(input => input.findByType(TextInput).instance === instance);
+
+const focusProse = (tree: renderer.ReactTestRenderer, index: number): object => {
+    act(() => prose(tree)[index]!.props.onFocus({nativeEvent: {}}));
+
+    return prose(tree)[index]!.findByType(TextInput).instance;
+};
+
+/** Types characters at the end of the prose input with this instance, with the events a native input sends. */
+const typeInto = (tree: renderer.ReactTestRenderer, instance: object, text: string): void => {
+    for (const character of text) {
+        const typed = `${mounted(tree, instance)!.props.value}${character}`;
+
+        act(() => mounted(tree, instance)!.props.onChangeText(typed));
+        expect(mounted(tree, instance)?.props.value).toBe(typed);
+        act(() => mounted(tree, instance)!.props.onSelectionChange({nativeEvent: {selection: {end: typed.length, start: typed.length}}}));
+        expect(mounted(tree, instance)!.props.selection).toEqual({end: typed.length, start: typed.length});
+    }
+};
+
+const setValue = (tree: renderer.ReactTestRenderer, value: string): void => act(() => tree.root.findByType(MarkdownIslandInput).props.onChangeText(value));
+
 beforeEach(() => {
     (TextInput.prototype.focus as jest.Mock).mockClear();
 });
@@ -372,5 +397,269 @@ describe('MarkdownIslandInput', () => {
 
         act(() => setReadOnly(true));
         expect(tree!.root.findByType(MarkdownTableEditor).findAllByType(TextInput)).toHaveLength(0);
+    });
+
+    describe('while a prose input is focused', () => {
+        const SECOND = '| c | d |\n|---|---|\n| 3 | 4 |';
+        const TWO = `Intro\n\n${TABLE}\n\nMid\n\n${SECOND}\n\nOutro`;
+
+        test.each(['```js\nx\n```', '~~~\nx\n~~~', '<!-- a\nb -->'])('%j typed above the only table keeps the input, its caret and the grid', typed => {
+            const {tree, value} = renderIslands(VALUE, {end: 5, start: 5});
+            const grid = cellButton(tree, 'row 2, column 1').instance;
+            const intro = focusProse(tree, 0);
+
+            typeInto(tree, intro, `\n\n${typed}`);
+
+            expect(value()).toBe(`Intro\n\n${typed}\n\n${TABLE}\n\nOutro\n`);
+            expect(cellButton(tree, 'row 2, column 1').instance).toBe(grid);
+            expect(prose(tree).map(input => input.props.value)).toEqual([`Intro\n\n${typed}`, 'Outro\n']);
+            expect(focusedInputs()).toEqual([]);
+
+            act(() => mounted(tree, intro)!.props.onBlur({nativeEvent: {}}));
+            expect(prose(tree).map(input => input.props.value)).toEqual([`Intro\n\n${typed}`, 'Outro\n']);
+            expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(1);
+        });
+
+        test('a fence typed between two tables stays in its input', () => {
+            const {tree, value} = renderIslands(TWO, {end: 1, start: 1});
+            const mid = focusProse(tree, 1);
+
+            typeInto(tree, mid, '\n```js\nx');
+            expect(prose(tree).map(input => input.props.value)).toEqual(['Intro', 'Mid\n```js\nx', 'Outro']);
+            expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(2);
+
+            typeInto(tree, mid, '\n```');
+            expect(value()).toBe(TWO.replace('Mid', 'Mid\n```js\nx\n```'));
+        });
+
+        test('an open fence takes the tables after it when its input is left', () => {
+            jest.useFakeTimers();
+
+            try {
+                const {tree, value} = renderIslands(VALUE, {end: 5, start: 5});
+                const intro = focusProse(tree, 0);
+
+                typeInto(tree, intro, '\n```');
+                act(() => mounted(tree, intro)!.props.onBlur({nativeEvent: {}}));
+                act(() => {
+                    jest.runAllTimers();
+                });
+
+                expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(0);
+                expect(prose(tree).map(input => input.props.value)).toEqual([value()]);
+                expect(value()).toBe(`Intro\n\`\`\`\n\n${TABLE}\n\nOutro\n`);
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
+        test('the input the focus moves to stays mounted although an open fence takes the table before it', () => {
+            jest.useFakeTimers();
+
+            try {
+                const {tree, value} = renderIslands(VALUE, {end: 5, start: 5});
+                const outro = prose(tree)[1]!.findByType(TextInput).instance;
+                const intro = focusProse(tree, 0);
+
+                typeInto(tree, intro, '\n```');
+                // The native focus is in the second input already; its event follows the blur of the first one.
+                act(() => mounted(tree, intro)!.props.onBlur({nativeEvent: {}}));
+                expect(mounted(tree, outro)).toBeDefined();
+                act(() => mounted(tree, outro)!.props.onFocus({nativeEvent: {}}));
+                act(() => {
+                    jest.runAllTimers();
+                });
+                expect(mounted(tree, outro)?.props.value).toBe('Outro\n');
+
+                typeInto(tree, outro, 'x');
+                expect(value()).toBe(`Intro\n\`\`\`\n\n${TABLE}\n\nOutro\nx`);
+                expect(prose(tree).map(input => input.props.value)).toEqual([`Intro\n\`\`\`\n\n${TABLE}`, 'Outro\nx']);
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
+        test('a grid below an open fence still edits its table', () => {
+            const {tree, value} = renderIslands(VALUE, {end: 5, start: 5});
+            const intro = focusProse(tree, 0);
+
+            typeInto(tree, intro, '\n```');
+            // A button takes no focus on native platforms.
+            act(() => cellButton(tree, 'Add row').props.onPress());
+            expect(value()).toBe(`Intro\n\`\`\`\n\n${TABLE}\n|  |  |\n\nOutro\n`);
+            expect(mounted(tree, intro)?.props.value).toBe('Intro\n```');
+        });
+
+        test('a source table in the input can lose and regain its delimiter row', () => {
+            const {tree, value} = renderIslands(TWO, {end: 1, start: 1});
+
+            act(() => cellButton(tree, 'row 2, column 1').props.onPress());
+            act(() => cellButton(tree, 'Edit table as markdown').props.onPress());
+
+            const input = focusProse(tree, 0);
+            const text: string = mounted(tree, input)!.props.value;
+
+            expect(text).toBe(`Intro\n\n${TABLE}\n\nMid`);
+
+            for (const next of [text.replace('|:-----|----:|', '|:-----|'), text.replace('|:-----|----:|', ''), text.replace('\n|:-----|----:|', ''), text]) {
+                act(() => mounted(tree, input)!.props.onChangeText(next));
+                expect(mounted(tree, input)?.props.value).toBe(next);
+                expect(prose(tree)).toHaveLength(2);
+                expect(value()).toBe(TWO.replace(text, next));
+            }
+
+            act(() => mounted(tree, input)!.props.onSelectionChange({nativeEvent: {selection: {end: 0, start: 0}}}));
+            act(() => mounted(tree, input)!.props.onBlur({nativeEvent: {}}));
+            expect(prose(tree).map(entry => entry.props.value)).toEqual(['Intro', 'Mid', 'Outro']);
+        });
+
+        test('two tables do not merge when the text between them is deleted', () => {
+            const initial = `${TABLE}\n# Mid\n${SECOND}`;
+            const {tree, value} = renderIslands(initial, {end: 0, start: 0});
+            const mid = focusProse(tree, 1);
+
+            for (const next of ['# Mi', '#M', '#', '', 'x']) {
+                act(() => mounted(tree, mid)!.props.onChangeText(next));
+                expect(mounted(tree, mid)?.props.value).toBe(next);
+                expect(findTables(value()).map(table => value().slice(table.start, table.end))).toEqual([TABLE, SECOND]);
+            }
+        });
+
+        test('a fence directly before a table adds no blank line', () => {
+            const {tree, value} = renderIslands(`Intro\n${TABLE}`, {end: 5, start: 5});
+            const intro = focusProse(tree, 0);
+
+            typeInto(tree, intro, '\n```\nx\n```');
+            expect(value()).toBe(`Intro\n\`\`\`\nx\n\`\`\`\n${TABLE}`);
+        });
+
+        test('a value replaced from outside keeps the input mounted', () => {
+            const {tree} = renderIslands(TWO, {end: 1, start: 1}, {placeholder: 'Message'});
+            const mid = focusProse(tree, 1);
+
+            typeInto(tree, mid, '!');
+            // A sent message is cleared while the keyboard stays open.
+            setValue(tree, '');
+            expect(prose(tree)).toHaveLength(1);
+            expect(mounted(tree, mid)!.props).toMatchObject({placeholder: 'Message', value: ''});
+
+            typeInto(tree, mid, 'Hi');
+            setValue(tree, VALUE);
+            expect(prose(tree)).toHaveLength(1);
+            expect(mounted(tree, mid)!.props.value).toBe(VALUE);
+
+            act(() => mounted(tree, mid)!.props.onSelectionChange({nativeEvent: {selection: {end: 0, start: 0}}}));
+            act(() => mounted(tree, mid)!.props.onBlur({nativeEvent: {}}));
+            expect(prose(tree).map(input => input.props.value)).toEqual(['Intro', 'Outro\n']);
+        });
+
+        test('changes from outside around the input leave its text alone', () => {
+            const {tree, value} = renderIslands(TWO, {end: 1, start: 1});
+            const mid = focusProse(tree, 1);
+
+            typeInto(tree, mid, '\n```');
+            setValue(tree, value().replace('Intro', 'A longer intro').replace('C++ ', 'Rust'));
+            expect(prose(tree).map(input => input.props.value)).toEqual(['A longer intro', 'Mid\n```', 'Outro']);
+            setValue(tree, value().replace('Outro', 'End').replace('| 3 | 4 |', '| 5 | 6 |'));
+            expect(prose(tree).map(input => input.props.value)).toEqual(['A longer intro', 'Mid\n```', 'End']);
+            expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(2);
+
+            // Both tables disappear: the text around the input is shown next to it.
+            setValue(tree, value().replace('|:-----|----:|\n', ''));
+            setValue(tree, value().replace('|---|---|\n', ''));
+            expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(0);
+            expect(prose(tree).map(input => input.props.value)).toEqual(['A longer intro\n\n| Name | Ops |\n| Rust | 2 * 3 |', 'Mid\n```', '| c | d |\n| 5 | 6 |\n\nEnd']);
+            expect(mounted(tree, mid)?.props.value).toBe('Mid\n```');
+
+            // So is text that appears between a changed table and the input.
+            const other = renderIslands(TWO, {end: 1, start: 1});
+            const input = focusProse(other.tree, 1);
+
+            setValue(other.tree, other.value().replace('C++ ', 'Rust').replace('2 * 3 |', '2 * 3 |\n\nNew'));
+            expect(prose(other.tree).map(entry => entry.props.value)).toEqual(['Intro', 'New', 'Mid', 'Outro']);
+            expect(mounted(other.tree, input)?.props.value).toBe('Mid');
+        });
+
+        test('random typing never remounts the input or changes the text around it', () => {
+            let seed = 11;
+            const random = (count: number): number => {
+                seed = (seed * 1103515245 + 12345) % 2147483648;
+
+                return Math.floor((seed / 2147483648) * count);
+            };
+            const keys = ['a', ' ', '\n', '\n\n', '|', '```', '```\n', '~~~\n', '#', '- ', '> ', '    ', '<!--', '-->', '<pre>\n', '---\n', '| a | b |\n|---|---|\n', ''];
+            const starts = ['', '\n', 'Intro\n\n', '- item\n', '> quote\n\n', '```\ncode\n```\n'];
+            const middles = ['\n\n', '\n# Mid\n', '\n\nMid\n\n', '\n\n```\ncode\n```\n\n'];
+
+            for (let run = 0; run < 60; run += 1) {
+                const initial = `${starts[random(starts.length)]!}${TABLE}${middles[random(middles.length)]!}${SECOND}${starts[random(starts.length)]!.replace(/^(?=.)/, '\n\n')}`;
+                const {tree, value} = renderIslands(run % 3 === 0 ? initial.replace(/\n/g, '\r\n') : initial, {end: 0, start: 0});
+                const index = random(3);
+
+                if (prose(tree).length !== 3) {
+                    continue;
+                }
+
+                const around = prose(tree).map(input => input.props.value as string);
+                const focused = focusProse(tree, index);
+
+                for (let step = 0; step < 6; step += 1) {
+                    const text: string = mounted(tree, focused)!.props.value;
+                    const at = random(text.length + 1);
+                    const key = keys[random(keys.length)]!;
+                    const typed = key === '' ? text.slice(0, at) + text.slice(at + 3) : text.slice(0, at) + key + text.slice(at);
+
+                    act(() => mounted(tree, focused)!.props.onChangeText(typed));
+                    around[index] = typed;
+                    expect(prose(tree).map(input => input.props.value)).toEqual(around);
+                    expect(mounted(tree, focused)?.props.value).toBe(typed);
+                    expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(2);
+                    // Only blank lines may be added around the typed text.
+                    expect(value().replace(/[\r\n]/g, '')).toBe([around[0], TABLE, around[1], SECOND, around[2]].join('').replace(/[\r\n]/g, ''));
+                }
+
+                act(() => tree.unmount());
+            }
+
+            expect(focusedInputs()).toEqual([]);
+        });
+    });
+
+    test('a cell tapped in one grid leaves the grid with the last reported caret alone', () => {
+        const {tree} = renderIslands(`${TABLE}\n\nMid\n\n| c |\n|---|\n|  |`, {end: 0, start: 0});
+
+        act(() => cellButton(tree, 'row 2, column 1').props.onPress());
+
+        const cell = tree.root.findAllByType(MarkdownTableEditor)[0]!.findByType(TextInput);
+
+        act(() => cell.props.onFocus({nativeEvent: {}}));
+        act(() => cell.props.onSelectionChange({nativeEvent: {selection: {end: 1, start: 1}}}));
+        act(() => cell.props.onBlur({nativeEvent: {}}));
+        // An empty cell may get the focus without a selection event.
+        act(() => cellButton(tree, 'row 2, column 1', 1).props.onPress());
+        act(() => tree.root.findAllByType(MarkdownTableEditor)[1]!.findByType(TextInput).props.onFocus({nativeEvent: {}}));
+
+        expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(2);
+    });
+
+    test('autoFocus applies to the first mount only', () => {
+        const {tree} = renderIslands('Hi', {end: 2, start: 2}, {autoFocus: true});
+        const typed = `Hi\n\n${TABLE}\n`;
+
+        expect(prose(tree)[0]!.props.autoFocus).toBe(true);
+
+        focusProse(tree, 0);
+        act(() => prose(tree)[0]!.props.onChangeText(typed));
+        act(() => prose(tree)[0]!.props.onSelectionChange({nativeEvent: {selection: {end: typed.length, start: typed.length}}}));
+        // The mounted input keeps the prop: a change before the native view exists would cancel its focus.
+        expect(prose(tree)[0]!.props.autoFocus).toBe(true);
+
+        act(() => prose(tree)[0]!.props.onBlur({nativeEvent: {}}));
+        expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(1);
+        expect(prose(tree).map(input => Boolean(input.props.autoFocus))).toEqual([false, false]);
+
+        // Back to one plain input.
+        setValue(tree, 'Hi');
+        expect(prose(tree).map(input => Boolean(input.props.autoFocus))).toEqual([false]);
     });
 });

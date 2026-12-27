@@ -23,16 +23,21 @@ interface ActiveCell {
     text: string;
 }
 
-/** What `MarkdownIslandInput` shares with its grids: the value parsed once for all of them, and a hook for the live cell input. */
-export interface MarkdownTableIslandContextValue {
+/** A markdown text parsed once for all its grids. */
+export interface MarkdownTablePart {
     /** The editor model's lines of `value`, by their start offset. */
     lines: ReadonlyMap<number, MarkdownEditorLine>;
-    markdownit: MarkdownIt | undefined;
     tables: readonly MarkdownTable[];
+    value: string;
+}
+
+/** What `MarkdownIslandInput` shares with its grids: the texts they edit, and a hook for the live cell input. */
+export interface MarkdownTableIslandContextValue {
+    markdownit: MarkdownIt | undefined;
+    parts: readonly MarkdownTablePart[];
     /** Called with the live cell input when it mounts; returns what to do when it unmounts. */
     trackInput: (input: TextInput) => () => void;
     underline: boolean | undefined;
-    value: string;
 }
 
 export const MarkdownTableIslandContext = createContext<MarkdownTableIslandContextValue | null>(null);
@@ -262,8 +267,8 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
     const parser = markdownit ?? context.markdownit;
     const recognizeUnderline = underline ?? context.underline;
     const options = useMemo<MarkdownSpanOptions>(() => ({markdownit: parser, underline: recognizeUnderline}), [parser, recognizeUnderline]);
-    // Inside `MarkdownIslandInput` the value is parsed once for all grids.
-    const shared = island !== null && island.value === value && island.markdownit === parser && island.underline === recognizeUnderline ? island : null;
+    // Inside `MarkdownIslandInput` the text is parsed once for all grids.
+    const shared = island?.markdownit === parser && island?.underline === recognizeUnderline ? island?.parts.find(part => part.value === value) : undefined;
     const table = useMemo(() => (shared ? shared.tables : findTables(value, options))[tableIndex], [options, shared, tableIndex, value]);
     const lines = useMemo<ReadonlyMap<number, MarkdownEditorLine>>(() => shared?.lines ?? new Map(buildMarkdownEditorModel(value, options).lines.map(line => [line.start, line])), [options, shared, value]);
     const trackInput = island?.trackInput;
