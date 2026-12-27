@@ -72,6 +72,8 @@ const FIRST_KEY = 'prose:start';
 const CELL_KEY = 'cell';
 /** How long a blurred prose input holds the split when a new one would remove other inputs: the focus event of the input the focus went to follows the blur event. */
 const RESPLIT_DELAY = 100;
+/** A table with more cells stays source: a keystroke in a cell draws the whole grid, which takes about 0.13 ms of JavaScript per cell (Hermes on a server CPU). */
+export const MAX_GRID_CELLS = 250;
 /** The props that identify one element; of several prose inputs only the first one has them. */
 const UNNAMED = {accessibilityLabel: undefined, 'aria-label': undefined, id: undefined, nativeID: undefined, testID: undefined};
 const LEAD_RE = /^(?:\r\n|\r|\n)(?:[ \t]*(?:\r\n|\r|\n))*/;
@@ -221,8 +223,8 @@ const splitValue = (value: string, islands: readonly IslandSegment[], focused: F
  * While a prose input is focused its text stays in it, whatever that text does
  * to the document (an open code fence, a table typed by hand), and the tables
  * outside it stay grids. The value is split anew when the input loses focus. A
- * table with the caret in it is not an island. "Edit as markdown" turns an
- * island back into source. Without islands it renders exactly one
+ * table with the caret in it is not an island, nor is one with more than
+ * `MAX_GRID_CELLS` cells. "Edit as markdown" turns an island back into source. Without islands it renders exactly one
  * `MarkdownStyledTextInput`, once a focused input between grids is left.
  *
  * `maxLength` limits the whole value. The forwarded ref points to the focused
@@ -308,8 +310,8 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
         [repoint],
     );
 
-    // The caret counts only while no input is focused: a focused prose input has it, and a cell may not have reported its own yet.
-    const islands = useMemo(() => identity.islands.filter(island => focused !== null || activeTable !== null || selection.end <= island.start || selection.start >= island.end), [activeTable, focused, identity, selection.end, selection.start]);
+    // A grid that grows above the cell limit stays one while the user works in it. The caret counts only while no input is focused: a focused prose input has it, and a cell may not have reported its own yet.
+    const islands = useMemo(() => identity.islands.filter(({id, table}) => activeTable === id || table.rows.length * table.alignments.length <= MAX_GRID_CELLS).filter(island => focused !== null || activeTable !== null || selection.end <= island.start || selection.start >= island.end), [activeTable, focused, identity, selection.end, selection.start]);
     const segments = useMemo(() => splitValue(value, islands, focused), [focused, islands, value]);
     const split = islands.length > 0 || focused?.split === true;
     // Where the first prose input was mounted at first; null once it was mounted anew, as `autoFocus` would then take the focus from another field.

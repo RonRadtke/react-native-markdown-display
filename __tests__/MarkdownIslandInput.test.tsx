@@ -4,6 +4,7 @@ import renderer from 'react-test-renderer';
 
 import {findTables, MarkdownIslandInput, MarkdownStyledTextInput, MarkdownTableEditor, setTableCell} from '../src';
 import type {MarkdownSelection} from '../src';
+import {MAX_GRID_CELLS} from '../src/lib/editor/MarkdownIslandInput';
 import * as tableModel from '../src/lib/editor/utils/tableModel';
 
 const TABLE = '| Name | Ops |\n|:-----|----:|\n| C++  | 2 * 3 |';
@@ -747,6 +748,51 @@ describe('MarkdownIslandInput', () => {
             refOf(0)(null);
         });
         expect(ref.current === next).toBe(true);
+    });
+
+    test('a table above the cell limit stays source', () => {
+        const table = (rows: number): string => ['| a | b | c | d | e |', '|---|---|---|---|---|', ...Array.from({length: rows - 1}, (_, row) => `| ${row} | x | x | x | x |`)].join('\n');
+        const doc = (rows: number): string => `Intro\n\n${table(rows)}\n\nOutro`;
+        const grids = (tree: renderer.ReactTestRenderer): number => tree.root.findAllByType(MarkdownTableEditor).length;
+
+        // 5 columns, the header row counts.
+        expect(MAX_GRID_CELLS % 5).toBe(0);
+
+        const above = renderIslands(doc(MAX_GRID_CELLS / 5 + 1), {end: 0, start: 0});
+
+        expect(grids(above.tree)).toBe(0);
+        expect(prose(above.tree).map(input => input.props.value)).toEqual([above.value()]);
+
+        // A grid that grows above the limit stays one until its cell is left.
+        const {tree, value} = renderIslands(doc(MAX_GRID_CELLS / 5), {end: 0, start: 0});
+
+        expect(grids(tree)).toBe(1);
+        act(() => cellButton(tree, 'row 2, column 1').props.onPress());
+
+        const live = tree.root.findByType(MarkdownTableEditor).findByType(TextInput);
+
+        act(() => live.props.onFocus({nativeEvent: {}}));
+        act(() => cellButton(tree, 'Add row').props.onPress());
+        expect(findTables(value())[0]!.rows).toHaveLength(MAX_GRID_CELLS / 5 + 1);
+        expect(grids(tree)).toBe(1);
+
+        const outro = focusProse(tree, 1);
+
+        act(() => prose(tree)[1]!.props.onSelectionChange({nativeEvent: {selection: {end: 0, start: 0}}}));
+        expect(grids(tree)).toBe(0);
+        expect(mounted(tree, outro)?.props.value).toBe('Outro');
+
+        jest.useFakeTimers();
+
+        try {
+            act(() => prose(tree)[1]!.props.onBlur({nativeEvent: {}}));
+            act(() => {
+                jest.runAllTimers();
+            });
+            expect(prose(tree).map(input => input.props.value)).toEqual([value()]);
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     test('autoFocus applies to the first mount only', () => {

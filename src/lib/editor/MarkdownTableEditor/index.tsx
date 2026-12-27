@@ -172,7 +172,8 @@ const GridView = React.memo(function GridView({active, cellInputProps, dark, edi
     const selectedColumn = active?.column ?? columnCount - 1;
     const resolve = (styleKey: string): StyleProp<TextStyle> => styleKey.split('|').flatMap(key => (key === '' || key === 'table' ? [] : [palette[key as MarkdownStyleKey], overrides?.[key as MarkdownStyleKey] ?? null]));
 
-    const columnWidth = (column: number): number => {
+    // Computed once per render: each width reads every row.
+    const columnWidths = table.alignments.map((_alignment, column) => {
         let longest = active?.column === column ? active.text.length : 0;
 
         for (const row of table.rows) {
@@ -180,13 +181,13 @@ const GridView = React.memo(function GridView({active, cellInputProps, dark, edi
         }
 
         return Math.min(Math.max(longest * 8 + 24, 72), 280);
-    };
+    });
 
     const renderCell = (row: number, column: number): React.JSX.Element => {
         const label = `row ${row + 1}, column ${column + 1}`;
         const role = row === 0 ? 'columnheader' : 'cell';
         const alignment = table.alignments[column] ?? null;
-        const cellStyle = [styles.cell, dark ? styles.cellDark : null, {width: columnWidth(column)}, active?.row === row && active.column === column ? (dark ? styles.cellSelectedDark : styles.cellSelected) : null];
+        const cellStyle = [styles.cell, dark ? styles.cellDark : null, {width: columnWidths[column]}, active?.row === row && active.column === column ? (dark ? styles.cellSelectedDark : styles.cellSelected) : null];
         const baseText: StyleProp<TextStyle> = [palette.base, row === 0 ? palette['table-header'] : null, textStyle, {textAlign: alignment ?? 'auto'}];
 
         if (editable && active?.live && active.row === row && active.column === column) {
