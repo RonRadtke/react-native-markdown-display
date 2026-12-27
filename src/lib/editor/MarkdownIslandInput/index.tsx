@@ -257,6 +257,8 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
     const focusedKey = useRef<string | null>(null);
     const pointed = useRef<TextInput | null>(null);
     const resplit = useRef<ReturnType<typeof setTimeout> | null>(null);
+    /** The last selection event of an input, sent again when a grid edit moves the caret. */
+    const caretEvent = useRef<NativeSyntheticEvent<TextInputSelectionChangeEventData> | null>(null);
     const identity = useMemo(() => (tableIds.value !== value || tableIds.head !== head || tableIds.tail !== tail ? carryIds(tableIds, value, head, tail) : tableIds), [head, tableIds, tail, value]);
 
     if (identity !== tableIds) {
@@ -371,7 +373,8 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
             resplit.current = setTimeout(release, RESPLIT_DELAY);
         }
 
-        setPendingCaret(null);
+        // The input the caret waits for was left; the blur of another one is the focus on its way there.
+        setPendingCaret(caret => (caret !== null && caret >= segment.start && caret <= segment.end ? null : caret));
         onBlur?.(event);
     };
 
@@ -379,6 +382,7 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
     const reportSelection = (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>, start: number, end: number): void => {
         setActiveTable(null);
         setPendingCaret(null);
+        caretEvent.current = event;
         // The spread keeps the event's fields; the selection is moved into the whole value.
         onSelectionChange?.({...event, nativeEvent: {...event.nativeEvent, selection: {end, start}}});
     };
@@ -423,12 +427,40 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
         }
     };
 
-    const changeTable = ({offset, part}: IslandSegment, text: string): void => {
+    /** Where an offset of the value is after a grid edit: behind the table it moves with the text, in a cell it keeps its place in that cell. */
+    const offsetAfterEdit = ({end, id, index, offset, part, table}: IslandSegment, text: string, at: number): number => {
+        // Without outer pipes the last cell ends where the text after the table starts: the grid the user works in has the caret then.
+        const row = activeTable === id ? table.rows.findIndex(entry => at >= offset + entry.start && at <= offset + entry.end) : -1;
+        const column = table.rows[row]?.cells.findIndex(entry => at >= offset + entry.start && at <= offset + entry.end) ?? -1;
+        const cell = table.rows[row]?.cells[column];
+
+        if (!cell) {
+            return at >= end ? at + text.length - part.value.length : at;
+        }
+
+        // Typing changes nothing before its cell, and its input reports the caret itself.
+        const moved = text.startsWith(part.value.slice(0, cell.start)) ? undefined : findTables(text, options)[index]?.rows[row]?.cells[column];
+
+        return moved ? offset + Math.min(moved.start + at - offset - cell.start, moved.end) : at;
+    };
+
+    const changeTable = (segment: IslandSegment, text: string): void => {
+        const {end, id, offset, part} = segment;
         const next = value.slice(0, offset) + text + value.slice(offset + part.value.length);
 
         if (fits(next)) {
             setFocused(current => (current ? {...current, ...(part === head ? {head: text.length} : {tail: text.length}), value: next} : current));
             onChangeText(next);
+
+            // No input reports that a button moved the caret; where it was may be another place now, or inside a table.
+            const event = caretEvent.current;
+            const caret = {end: offsetAfterEdit(segment, text, selection.end), start: offsetAfterEdit(segment, text, selection.start)};
+
+            if (event && (caret.start !== selection.start || caret.end !== selection.end)) {
+                onSelectionChange?.({...event, nativeEvent: {...event.nativeEvent, selection: caret}});
+            } else if (selection.start >= end) {
+                setActiveTable(id);
+            }
         }
     };
 
@@ -501,6 +533,7 @@ const MarkdownIslandInput = React.forwardRef<TextInput, MarkdownStyledTextInputP
                                     const {end, start} = event.nativeEvent.selection;
 
                                     setActiveTable(segment.id);
+                                    caretEvent.current = event;
                                     onSelectionChange?.({...event, nativeEvent: {...event.nativeEvent, selection: {end: segment.offset + end, start: segment.offset + start}}});
                                 }}
                                 selection={{end: selection.end - segment.offset, start: selection.start - segment.offset}}
