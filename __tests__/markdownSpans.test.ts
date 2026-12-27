@@ -390,6 +390,33 @@ describe('block structure', () => {
         expect(Date.now() - started).toBeLessThan(2000);
     });
 
+    // Eight times the document costs about ten times as much; quadratic work costs about thirty times as much.
+    test.each<[string, number, (size: number) => string]>([
+        ['a table', 250, size => `| date | id | qty |\n|---|---|---|\n${'| 2026-01-01 | A-42 | 17 |\n'.repeat(size)}`],
+        ['a paragraph', 250, size => '12:00 **WARN** service `api` failed *again*\n'.repeat(size)],
+        ['a document with many reference definitions', 200, size => Array.from({length: size}, (_, index) => `See [the source][ref-${index}].\n\n[ref-${index}]: https://a.io/${index}\n\n`).join('')],
+    ])('a keystroke in %s costs time in proportion to its size', (_name, size, document) => {
+        const fastestKeystroke = (source: string): number => {
+            const middle = source.indexOf('\n', source.length / 2) - 1;
+
+            return Math.min(
+                ...Array.from({length: 8}, (_, run) => {
+                    const edited = `${source.slice(0, middle)}${run}${source.slice(middle)}`;
+                    const started = process.hrtime.bigint();
+
+                    buildMarkdownEditorModel(edited);
+                    buildMarkdownSpans(edited);
+
+                    return Number(process.hrtime.bigint() - started);
+                }),
+            );
+        };
+        const small = fastestKeystroke(document(size));
+        const large = fastestKeystroke(document(size * 8));
+
+        expect(large / small).toBeLessThan(18);
+    });
+
     test('multi-line blocks are reported once', () => {
         const source = 'x\n\n| a |\n|---|\n| 1 |\n\n    c1\n    c2';
         const types = buildMarkdownSpans(source).map(span => span.type);

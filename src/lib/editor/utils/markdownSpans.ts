@@ -1342,7 +1342,7 @@ const computeRuns = (text: string, block: readonly MarkdownStyleKey[], intervals
     return runs;
 };
 
-/** Clip block spans to one line and compute its styled runs. */
+/** Clip spans to one line and compute its styled runs; spans that only touch the line are skipped. */
 const buildParsedLine = (line: BlockLine, kind: MarkdownLineKind, level: number, spans: readonly MarkdownSpan[]): MarkdownParsedLine => {
     const lineEnd = line.offset + line.text.length;
     const clip = (value: number): number => Math.min(Math.max(value - line.offset, 0), line.text.length);
@@ -1382,6 +1382,25 @@ const buildParsedLine = (line: BlockLine, kind: MarkdownLineKind, level: number,
     }
 
     return {runs: computeRuns(line.text, blockKeys(kind, level, line.prefix.quoteDepth), intervals), spans: lineSpans};
+};
+
+/** Build the lines of a block in one sweep over its spans, which are sorted by start. */
+const buildParsedLines = (lines: readonly BlockLine[], kinds: readonly MarkdownLineKind[], levels: readonly number[], spans: readonly MarkdownSpan[]): MarkdownParsedLine[] => {
+    let open: MarkdownSpan[] = [];
+    let next = 0;
+
+    return lines.map((line, index) => {
+        const lineEnd = line.offset + line.text.length;
+
+        open = open.filter(span => span.end > line.offset);
+
+        while (next < spans.length && spans[next]!.start <= lineEnd) {
+            open.push(spans[next]!);
+            next += 1;
+        }
+
+        return buildParsedLine(line, kinds[index]!, levels[index]!, open);
+    });
 };
 
 const parseTable = (columns: number, lines: readonly BlockLine[], context: BlockContext, spans: MarkdownSpan[]): void => {
@@ -1515,7 +1534,7 @@ const parseBlock = (leaf: BlockKind, lines: readonly BlockLine[], context: Block
 
     spans.sort((left, right) => left.start - right.start || right.end - left.end);
 
-    return {kinds, levels, lineOffsets: lines.map(line => line.offset), parsed: lines.map((line, index) => buildParsedLine(line, kinds[index]!, levels[index]!, spans)), spans};
+    return {kinds, levels, lineOffsets: lines.map(line => line.offset), parsed: buildParsedLines(lines, kinds, levels, spans), spans};
 };
 
 /* ------------------------------------------------------------------------ */
@@ -1534,14 +1553,24 @@ interface InternalModel {
     prefixes: LinePrefix[];
 }
 
-const BLOCK_CACHE_MINIMUM = 2000;
+/** In characters rather than blocks, because every keystroke in a long block caches the whole block again. */
+const BLOCK_CACHE_MINIMUM = 50000;
 const MODEL_CACHE_LIMIT = 8;
-const blockCache = new Map<string, BlockResult>();
+/**
+ * Blocks used in the current cache generation, and those of the generation before. A keystroke reads every block of
+ * its document, so reordering a least-recently-used map on each hit would cost more than the parse.
+ */
+let recentBlocks = new Map<string, BlockResult>();
+let olderBlocks = new Map<string, BlockResult>();
+let recentCharacters = 0;
 const modelCache = new Map<string, InternalModel>();
+/** Ids of reference name sets, so that a block's cache key does not repeat every name of the document. */
+const referenceIds = new Map<string, number>();
 const parsedIds = new WeakMap<MarkdownParsedLine, number>();
 const parserIds = new WeakMap<MarkdownIt, number>();
 let nextParsedId = 1;
 let nextParserId = 1;
+let nextReferenceId = 1;
 
 /** Least-recently-used insert: refresh the key and evict the oldest entries above `limit`. */
 const remember = <T>(cache: Map<string, T>, key: string, value: T, limit: number): T => {
@@ -1575,6 +1604,15 @@ const recall = <T>(cache: Map<string, T>, key: string): T | undefined => {
 /** A copy that does not keep a larger string alive (engines may share memory between a slice and its source). */
 const ownString = (text: string): string => (text.length < 13 ? text : ` ${text}`.slice(1));
 
+/** Start a new cache generation, but not on every keystroke in a document that fills one alone. The last build's blocks stay cached as the older generation. */
+const rotateBlocks = (source: string): void => {
+    if (recentCharacters > Math.max(BLOCK_CACHE_MINIMUM, source.length * 2)) {
+        olderBlocks = recentBlocks;
+        recentBlocks = new Map();
+        recentCharacters = 0;
+    }
+};
+
 const parserId = (md: MarkdownIt): number => {
     let id = parserIds.get(md);
 
@@ -1585,6 +1623,19 @@ const parserId = (md: MarkdownIt): number => {
     }
 
     return id;
+};
+
+const referencesId = (references: References): number => {
+    const names = Object.keys(references).sort().join('\u0003');
+    const id = recall(referenceIds, names);
+
+    if (id !== undefined) {
+        return id;
+    }
+
+    nextReferenceId += 1;
+
+    return remember(referenceIds, names, nextReferenceId, MODEL_CACHE_LIMIT);
 };
 
 interface RawLine {
@@ -1638,6 +1689,8 @@ const buildInternalModel = (source: string, options: MarkdownSpanOptions): Inter
         return cached;
     }
 
+    rotateBlocks(source);
+
     const rawLines = splitLines(source);
     const env: {references?: References} = {};
     let tokens: Token[] = [];
@@ -1652,14 +1705,13 @@ const buildInternalModel = (source: string, options: MarkdownSpanOptions): Inter
 
     const {containers, leaves} = collectStructure(tokens, rawLines.length);
     const references = env.references && Object.keys(env.references).length > 0 ? env.references : undefined;
-    const referenceSignature = references ? Object.keys(references).sort().join('\u0003') : '';
+    const referenceSignature = references ? `|${referencesId(references)}` : '';
     const context: BlockContext = {md, references, underline};
     const prefixes = rawLines.map((line, index) => measurePrefix(line.text, index, containers[index]!));
     const leafAt = new Int32Array(rawLines.length).fill(-1);
     const lines: MarkdownEditorLine[] = [];
     const blocks: ModelBlock[] = [];
     const occurrences = new Map<number, number>();
-    const blockLimit = Math.max(BLOCK_CACHE_MINIMUM, (leaves.length + rawLines.length) * 2);
 
     leaves.forEach((leaf, index) => {
         for (let line = leaf.from; line < leaf.to; line += 1) {
@@ -1680,23 +1732,22 @@ const buildInternalModel = (source: string, options: MarkdownSpanOptions): Inter
             blockText += (line > index ? '\n' : '') + rawLines[line]!.text;
         }
 
-        if (references && blockText.includes('[')) {
-            signature += `|${referenceSignature}`;
+        if (blockText.includes('[')) {
+            signature += referenceSignature;
         }
 
         const key = `${signature}\u0002${blockText}`;
-        let result = recall(blockCache, key);
+        let result = recentBlocks.get(key) ?? olderBlocks.get(key);
 
         if (!result) {
-            const ownText = ownString(blockText);
             const blockLines: BlockLine[] = [];
             let offset = 0;
 
             for (let line = index; line < to; line += 1) {
-                const {length} = rawLines[line]!.text;
+                const text = ownString(rawLines[line]!.text);
 
-                blockLines.push({offset, prefix: prefixes[line]!, text: ownText.slice(offset, offset + length)});
-                offset += length + 1;
+                blockLines.push({offset, prefix: prefixes[line]!, text});
+                offset += text.length + 1;
             }
 
             result = parseBlock(kind, blockLines, context);
@@ -1705,8 +1756,11 @@ const buildInternalModel = (source: string, options: MarkdownSpanOptions): Inter
                 parsedIds.set(parsed, nextParsedId);
                 nextParsedId += 1;
             }
+        }
 
-            remember(blockCache, ownString(key), result, blockLimit);
+        if (!recentBlocks.has(key)) {
+            recentBlocks.set(ownString(key), result);
+            recentCharacters += blockText.length + 1;
         }
 
         blocks.push({firstLine: index, result});
@@ -1738,15 +1792,28 @@ const buildInternalModel = (source: string, options: MarkdownSpanOptions): Inter
  */
 export const buildMarkdownEditorModel = (source: string, options: MarkdownSpanOptions = {}): MarkdownEditorModel => buildInternalModel(source, options).model;
 
+/** Last of `count` ascending starts that is not after `offset`, or 0. */
+const lastStartAt = (count: number, startOf: (index: number) => number, offset: number): number => {
+    let low = 0;
+    let high = count - 1;
+
+    while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+
+        if (startOf(middle) <= offset) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+
+    return low;
+};
+
 /** Absolute offset of a canonical block offset. */
 const toAbsolute = (lines: readonly MarkdownEditorLine[], block: ModelBlock, offset: number): number => {
     const {lineOffsets} = block.result;
-    let index = 0;
-
-    while (index + 1 < lineOffsets.length && lineOffsets[index + 1]! <= offset) {
-        index += 1;
-    }
-
+    const index = lastStartAt(lineOffsets.length, line => lineOffsets[line]!, offset);
     const line = lines[block.firstLine + index]!;
 
     return line.start + Math.min(offset - lineOffsets[index]!, line.text.length);
@@ -1834,24 +1901,6 @@ export const buildMarkdownSpans = (source: string, options: MarkdownSpanOptions 
 const INLINE_COMMANDS: Partial<Record<MarkdownSpanType, MarkdownCommand>> = {bold: 'bold', 'inline-code': 'inline-code', italic: 'italic', strikethrough: 'strikethrough', underline: 'underline'};
 const HEADING_COMMANDS: Record<number, MarkdownCommand> = {1: 'heading-one', 2: 'heading-two', 3: 'heading-three'};
 
-/** Line index containing a source offset. */
-const lineIndexAt = (model: MarkdownEditorModel, offset: number): number => {
-    let low = 0;
-    let high = model.lines.length - 1;
-
-    while (low < high) {
-        const middle = Math.ceil((low + high) / 2);
-
-        if (model.lines[middle]!.start <= offset) {
-            low = middle;
-        } else {
-            high = middle - 1;
-        }
-    }
-
-    return low;
-};
-
 /**
  * Commands that are active at a source offset, used to highlight toolbar
  * buttons: inline formats whose content contains the character before the
@@ -1864,7 +1913,7 @@ export const getActiveCommandsAt = (model: MarkdownEditorModel, offset: number):
         return active;
     }
 
-    const line = model.lines[lineIndexAt(model, offset)]!;
+    const line = model.lines[lastStartAt(model.lines.length, index => model.lines[index]!.start, offset)]!;
     const relative = offset - line.start;
 
     for (const span of line.parsed.spans) {
