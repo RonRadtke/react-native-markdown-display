@@ -40,6 +40,7 @@ describe('toggleInlineFormat', () => {
         ['⟦one **two** three⟧', 'bold', '**⟦one two three⟧**'],
         ['⟦one **two** _three⟧ four_', 'bold', '**⟦one two** _**three⟧** four_'],
         ['⟦_one_ two⟧', 'italic', '_⟦one two⟧_'],
+        ['***"Note" fir⟦st***, then⟧ go', 'bold', '*__"Note" fir⟦st__*__, then⟧__ go'],
     ])('extends the format: %j, %s', (marked, format, expected) => {
         expect(toggle(marked, format)).toBe(expected);
     });
@@ -101,6 +102,15 @@ describe('toggleInlineFormat', () => {
         ['in⟦si⟧de', 'italic', 'in*⟦si⟧*de'],
         ['"**Qu⟦oted**" s⟧he', 'italic', '"**Qu*⟦oted***" *s⟧*he'],
         ['**⟦1. Intro⟧**', 'bold', '⟦1\\. Intro⟧'],
+        ['- _⟦# tag⟧_', 'italic', '- \\⟦# tag⟧'],
+        ['`⟦# comment⟧`', 'inline-code', '\\⟦# comment⟧'],
+        ['`⟦1. step⟧`', 'inline-code', '⟦1\\. step⟧'],
+        ['**1. In⟦tro⟧**', 'bold', '**1. In**⟦tro⟧'],
+        ['# **⟦1. Intro⟧**', 'bold', '# ⟦1. Intro⟧'],
+        ['- [ ] **⟦1. Intro⟧**', 'bold', '- [ ] ⟦1. Intro⟧'],
+        ['⟦import exports.* bits⟧', 'bold', '__⟦import exports.* bits⟧__'],
+        ['⟦a ` b⟧', 'inline-code', '``⟦a ` b⟧``'],
+        ['__one ⟦two⟧__', 'bold', '__one__ ⟦two⟧'],
     ])('writes markers only where they are read as such: %j, %s', (marked, format, expected) => {
         expect(toggle(marked, format)).toBe(expected);
     });
@@ -133,6 +143,12 @@ describe('toggleInlineFormat', () => {
         expect(toggle('⟦| a |\n| - |⟧', 'bold')).toBe('| **⟦a⟧** |\n| - |');
         expect(toggle('⟦| a |\n| - |⟧', 'bold', {markdownit})).toBe('**⟦| a |\n| - |⟧**');
         expect(executeCommand('| a |\n| - |', {end: 11, start: 0}, {command: 'bold'}, {markdownit}).value).toBe('**| a |\n| - |**');
+    });
+
+    test('takes the format off every numbered title of a long text', () => {
+        const titles = Array.from({length: 12}, (_, index) => `**${index + 1}. Title**`).join('\n\n');
+
+        expect(toggle(`⟦${titles}⟧`, 'bold')?.replace(/[⟦⟧]/g, '')).toBe(titles.replace(/\*\*/g, '').replace(/\./g, '\\.'));
     });
 
     test('takes the format off the whole span where markers inside a word would pair up wrongly', () => {

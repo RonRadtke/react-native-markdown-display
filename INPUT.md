@@ -502,6 +502,7 @@ Bold, italic, strikethrough, underline and inline code work the same in `Markdow
 - Where the selection starts or ends inside a link or another format, each side gets its own markers: `Hello **world** foo` with `world** foo` selected becomes `Hello **_world_** _foo_`.
 - URLs and code blocks are never changed. A code span, an image or an autolink that is selected only in part gets the format as a whole. Inline code keeps markers inside it as literal text.
 - Markdown cannot format everything: `Hello**!**` is not bold, for example. Punctuation at the ends of the selection that cannot take the markers is left out. When no other text is left, the value stays as it is.
+- Where the text has a `*` or `_` that would pair up with the markers, the other marker is used: `exports.* bits` becomes `__exports.* bits__`.
 - Text that would turn into a block marker without its format gets a backslash: `**1. Title**` becomes `1\. Title`.
 
 Without selected text, the button removes the format around the caret or inserts a placeholder.

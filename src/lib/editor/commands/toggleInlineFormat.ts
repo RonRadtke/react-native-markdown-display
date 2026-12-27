@@ -55,19 +55,16 @@ interface Change {
 
 /** How a change is made; the plain way first, the others where its result would not read as meant. */
 interface Plan {
-    /** A backslash keeps text that loses its markers from becoming a block marker. */
-    isEscaped?: boolean;
     /** No marker stands between two characters of punctuation, which other markers are, too. */
     isNarrow?: boolean;
+    /** `*` instead of `_` and the other way round; text such as `exports.*` would pair up with the usual marker. */
+    isSwapped?: boolean;
     /** The format is taken off the whole span. */
     isWhole?: boolean;
-    /** `*` instead of `_`. */
-    useStar?: boolean;
 }
 
-const NARROW: Plan = {isNarrow: true, useStar: true};
-const PLANS_TO_ADD: readonly Plan[] = [{}, {useStar: true}, NARROW];
-const PLANS_TO_REMOVE: readonly Plan[] = [{}, {isEscaped: true}, {useStar: true}, {...NARROW, isEscaped: true}, {isWhole: true}];
+const PLANS_TO_ADD: readonly Plan[] = [{}, {isSwapped: true}, {isNarrow: true}, {isNarrow: true, isSwapped: true}];
+const PLANS_TO_REMOVE: readonly Plan[] = [...PLANS_TO_ADD, {isWhole: true}];
 
 const NO_CHANGE: Change = {edits: [], escaped: [], opened: [], pieces: [], removed: []};
 
@@ -216,10 +213,11 @@ const createCodeMarkers = (code: string): [string, string] => {
 };
 
 /** The markers of a format, written as those of the span they replace. */
-const markersOfFormat = (value: string, format: MarkdownInlineFormat, like: MarkdownSpan | undefined, {useStar}: Plan): [string, string] => {
+const markersOfFormat = (value: string, format: MarkdownInlineFormat, like: MarkdownSpan | undefined, {isSwapped}: Plan): [string, string] => {
     const [open, close] = like ? [value.slice(like.start, like.contentStart), value.slice(like.contentEnd, like.end)] : [MARKERS[format], MARKERS[format]];
+    const swap = (marker: string): string => marker.replace(/[*_]/g, character => (character === '*' ? '_' : '*'));
 
-    return useStar ? [open.replace(/_/g, '*'), close.replace(/_/g, '*')] : [open, close];
+    return isSwapped ? [swap(open), swap(close)] : [open, close];
 };
 
 /**
@@ -353,6 +351,14 @@ const addFormat = (value: string, target: Target, format: MarkdownInlineFormat, 
 /** Whether the button of a format takes it off: nothing in the targets is left to get it. */
 const isFormatted = (value: string, targets: readonly Target[], format: MarkdownInlineFormat, plan: Plan = {}): boolean => targets.some(target => spansOfFormat(target, format).length > 0) && targets.every(target => addFormat(value, target, format, plan) === NO_CHANGE);
 
+/** Where a backslash keeps the text of a span from starting a block without the markers of the span, as in `**1. Title**`; -1 when it needs none. */
+const findBlockMarker = (value: string, {contentEnd, contentStart, end, start}: MarkdownSpan): number => {
+    const isBlockStart = /^(?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t])*$/.test(value.slice(value.lastIndexOf('\n', start - 1) + 1, start));
+    const marker = isBlockStart ? /^(?:>|(?:[-+*]|#{1,6}|(\d{1,9})[.)])(?:\s|$))/.exec(value.slice(contentStart, contentEnd) + value.slice(end, end + 1)) : null;
+
+    return marker ? contentStart + (marker[1]?.length ?? 0) : -1;
+};
+
 /** Takes the format off a target; the text beside the target keeps it unless the plan takes the whole span. */
 const removeFormat = (value: string, target: Target, format: MarkdownInlineFormat, plan: Plan): Change => {
     const removed = spansOfFormat(target, format);
@@ -381,15 +387,14 @@ const removeFormat = (value: string, target: Target, format: MarkdownInlineForma
             }
         }
 
-        if (format === 'inline-code') {
-            change.opened.push({end, start});
-        } else if (plan.isEscaped && start === span.contentStart && /(?:^|[\r\n])[ \t>]*$/.test(value.slice(target.passage.start, span.start))) {
-            // `**1. Title**` without its markers would be a list item.
-            const marker = /^(?:[-+#>]|(\d{1,9})[.)])/.exec(value.slice(start, span.contentEnd));
+        const marker = start === span.contentStart ? findBlockMarker(value, span) : -1;
 
-            if (marker) {
-                change.escaped.push(start + (marker[1]?.length ?? 0));
-            }
+        if (marker !== -1) {
+            change.escaped.push(marker);
+        }
+
+        if (format === 'inline-code') {
+            change.opened.push({end, start: Math.max(start, marker + 1)});
         }
     }
 
@@ -548,7 +553,7 @@ export const toggleInlineFormat = (value: string, selection: MarkdownSelection, 
     const isOn = isFormatted(value, targets, format);
     const added = isOn ? null : change(addFormat, PLANS_TO_ADD);
     // Text that has as much of the format as it can take loses it, too.
-    const isRemoval = isOn || (added === null && isFormatted(value, targets, format, NARROW));
+    const isRemoval = isOn || (added === null && isFormatted(value, targets, format, {isNarrow: true}));
     const result = isRemoval ? change(removeFormat, PLANS_TO_REMOVE) : added;
 
     if (!result) {
