@@ -3,6 +3,7 @@ import ins from 'markdown-it-ins';
 
 import {buildMarkdownEditorModel, buildMarkdownSpans, getActiveCommandsAt} from '../src';
 import type {MarkdownSpan, MarkdownSpanType} from '../src';
+import {keepLineKeys, type MarkdownKeyedLines} from '../src/lib/editor/utils/markdownSpans';
 
 /** Deterministic pseudo random numbers so failures reproduce. */
 const createRandom = (seed: number): (() => number) => {
@@ -141,6 +142,45 @@ describe('inline parity with markdown-it', () => {
         const md = new MarkdownIt();
 
         expect(spannedChars(line, buildMarkdownSpans(line))).toEqual(renderedChars(md, line));
+    });
+});
+
+describe('inline rules of markdown-it 14.4', () => {
+    const inlineOf = (source: string): string[] =>
+        buildMarkdownSpans(source)
+            .filter(span => span.type !== 'reference-definition')
+            .map(span => `${span.type}:${source.slice(span.start, span.end)}`);
+
+    // A pair of surrogates is one character: an emoji is a symbol, so it counts as punctuation next to a delimiter, and so does U+FFFD, which stands for a lone surrogate.
+    test.each<[string, string[]]>([
+        ['_done_🎉', ['italic:_done_']],
+        ['__done__🎉 x', ['bold:__done__']],
+        ['🎉_done_', ['italic:_done_']],
+        ['a**🎉**b', []],
+        ['*(a)*🎉', ['italic:*(a)*']],
+        ['~~(a)~~🎉', ['strikethrough:~~(a)~~']],
+        ['_a_𝒜', []],
+        ['_a_\ud83d', ['italic:_a_']],
+        ['\ude00_a_', ['italic:_a_']],
+    ])('emphasis next to characters outside the BMP: %s', (source, expected) => {
+        expect(inlineOf(source)).toEqual(expected);
+    });
+
+    test.each<[string, string, string[]]>([
+        ['paragraphs keep Unicode whitespace', '\ufeff*(a)*', []],
+        ['headings keep Unicode whitespace', '# \ufeff*(a)*', ['heading:# \ufeff*(a)*']],
+        ['a character reference needs its whole name', 'a &notit; &copyx; &copy; &semi;', ['entity:&copy;', 'entity:&semi;']],
+        ['a reference label ends at its first bracket', '[a][b`]`]\n\n[b`]: /u', ['link:[a][b`]']],
+        ['a shortcut reference may stand before brackets', '[a][[b]]\n\n[a]: /u', ['link:[a]']],
+        ['a shortcut reference is limited to 999 characters', `[a${' '.repeat(1000)}b]\n\n[a b]: /u`, []],
+        ['an unclosed bracket does not hide a later code span', '[`a` `b', ['inline-code:`a`']],
+        ['the alt text follows a bracket, not a line start', '![*(a** b*](u)', ['image:![*(a** b*](u)', 'italic:*(a** b*']],
+    ])('%s', (_name, source, expected) => {
+        expect(inlineOf(source)).toEqual(expected);
+    });
+
+    test('an image with a broken destination does not fall back to a reference', () => {
+        expect(inlineOf('![a](b c)\n\n[a]: /u')).toEqual(['link:[a]']);
     });
 });
 
@@ -351,6 +391,33 @@ describe('block structure', () => {
         expect(Date.now() - started).toBeLessThan(2000);
     });
 
+    // Eight times the document costs about ten times as much; quadratic work costs about thirty times as much.
+    test.each<[string, number, (size: number) => string]>([
+        ['a table', 250, size => `| date | id | qty |\n|---|---|---|\n${'| 2026-01-01 | A-42 | 17 |\n'.repeat(size)}`],
+        ['a paragraph', 250, size => '12:00 **WARN** service `api` failed *again*\n'.repeat(size)],
+        ['a document with many reference definitions', 200, size => Array.from({length: size}, (_, index) => `See [the source][ref-${index}].\n\n[ref-${index}]: https://a.io/${index}\n\n`).join('')],
+    ])('a keystroke in %s costs time in proportion to its size', (_name, size, document) => {
+        const fastestKeystroke = (source: string): number => {
+            const middle = source.indexOf('\n', source.length / 2) - 1;
+
+            return Math.min(
+                ...Array.from({length: 8}, (_, run) => {
+                    const edited = `${source.slice(0, middle)}${run}${source.slice(middle)}`;
+                    const started = process.hrtime.bigint();
+
+                    buildMarkdownEditorModel(edited);
+                    buildMarkdownSpans(edited);
+
+                    return Number(process.hrtime.bigint() - started);
+                }),
+            );
+        };
+        const small = fastestKeystroke(document(size));
+        const large = fastestKeystroke(document(size * 8));
+
+        expect(large / small).toBeLessThan(18);
+    });
+
     test('multi-line blocks are reported once', () => {
         const source = 'x\n\n| a |\n|---|\n| 1 |\n\n    c1\n    c2';
         const types = buildMarkdownSpans(source).map(span => span.type);
@@ -554,5 +621,81 @@ describe('getActiveCommandsAt', () => {
         expect(at('# h\n- a\n1. b\n> q\n```\nc\n```', 12)).toEqual(['ordered-list']);
         expect(at('# h\n- a\n1. b\n> q\n```\nc\n```', 16)).toEqual(['blockquote']);
         expect(at('# h\n- a\n1. b\n> q\n```\nc\n```', 21)).toEqual(['code-block']);
+    });
+});
+
+describe('keepLineKeys', () => {
+    const start = (source: string): MarkdownKeyedLines => keepLineKeys(null, buildMarkdownEditorModel(source));
+    const edit = (previous: MarkdownKeyedLines, source: string): MarkdownKeyedLines => keepLineKeys(previous, buildMarkdownEditorModel(source));
+    const keysOf = (keyed: MarkdownKeyedLines): string[] => keyed.lines.map(line => line.key);
+    const FENCE = `\`\`\`js\n${Array.from({length: 500}, (_, index) => `const value${index % 7} = ${index % 5};\n`).join('')}\`\`\``;
+
+    test.each<[string, string, number]>([
+        ['a heading', 'intro\n\n# head\n\ntext', 2],
+        ['a paragraph of several lines', 'one\ntwo **bold**\nthree\nfour\n\ntail', 1],
+        ['a fence', `before\n\n${FENCE}\n\nafter`, 250],
+        ['a table', `| a | b |\n|---|---|\n${'| 1 | 2 |\n'.repeat(20)}`, 9],
+        ['one of several equal lines', 'same\n\nsame\n\nsame\n\nsame', 4],
+    ])('typing in %s keeps every key and every other parsed line', (_name, source, index) => {
+        let keyed = start(source);
+        const first = keyed;
+
+        for (const character of 'typed') {
+            const line = keyed.lines[index]!;
+            const at = line.start + Math.min(2, line.text.length);
+            const next = edit(keyed, `${keyed.model.source.slice(0, at)}${character}${keyed.model.source.slice(at)}`);
+
+            expect(keysOf(next)).toEqual(keysOf(first));
+            expect(next.lines.flatMap((current, position) => (current.parsed === keyed.lines[position]!.parsed ? [] : [position]))).toEqual([index]);
+            keyed = next;
+        }
+    });
+
+    test('a line whose styling changes with its text unchanged gets the new parse', () => {
+        const before = start('plain *text\nend');
+        const after = edit(before, 'plain *text\nend*');
+
+        expect(keysOf(after)).toEqual(keysOf(before));
+        expect(after.lines[0]!.parsed).toBe(after.model.lines[0]!.parsed);
+        expect(after.lines[0]!.parsed).not.toEqual(before.lines[0]!.parsed);
+    });
+
+    test('keys follow their line when lines are inserted or removed', () => {
+        const before = start('a\n\nb\n\nb\nc');
+        const [a, gap, b, secondGap, secondB, c] = keysOf(before);
+        const inserted = edit(before, 'a\n\nnew\nlines\n\nb\n\nb\nc');
+
+        expect(keysOf(inserted)).toEqual([a, gap, expect.any(String), expect.any(String), expect.any(String), b, secondGap, secondB, c]);
+        expect(keysOf(edit(inserted, 'a\n\nb\n\nb\nc'))).toEqual([a, gap, b, secondGap, secondB, c]);
+        expect(keysOf(edit(before, 'b\n\nb\nc'))).toEqual([b, secondGap, secondB, c]);
+    });
+
+    test('a line break keeps the key of the line it splits, or of the text it moves down', () => {
+        const before = start('one\nmiddle\ntwo');
+        const [one, middle, two] = keysOf(before);
+
+        expect(keysOf(edit(before, 'one\nmid\ndle\ntwo'))).toEqual([one, middle, expect.any(String), two]);
+        expect(keysOf(edit(before, 'one\nmiddle\n\ntwo'))).toEqual([one, middle, expect.any(String), two]);
+        expect(keysOf(edit(before, 'one\n\nmiddle\ntwo'))).toEqual([one, expect.any(String), middle, two]);
+    });
+
+    test('keys stay unique under random edits, also when an earlier text returns', () => {
+        const random = createRandom(77);
+        const pieces = ['\n', '\n\n', 'a', '*', '`', '# ', '- ', '> ', '```\n', '| a |\n|---|\n', 'same\n', '\r\n'];
+        let keyed = start('');
+        const sources = [''];
+
+        for (let round = 0; round < 600; round += 1) {
+            const {source} = keyed.model;
+            const from = Math.floor(random() * (source.length + 1));
+            const to = Math.min(source.length, from + (random() < 0.4 ? Math.floor(random() * 12) : 0));
+            const next = random() < 0.1 ? sources[Math.floor(random() * sources.length)]! : `${source.slice(0, from)}${pieces[Math.floor(random() * pieces.length)]!}${source.slice(to)}`;
+
+            keyed = edit(keyed, next);
+            sources.push(next);
+            expect(new Set(keysOf(keyed)).size).toBe(keyed.lines.length);
+            // Apart from the key, the lines are those of the model.
+            expect(keyed.lines.map(({key: _key, ...line}) => line)).toEqual(keyed.model.lines.map(({key: _key, ...line}) => line));
+        }
     });
 });
