@@ -192,4 +192,36 @@ describe('MarkdownStyledTextInput', () => {
 
         expect(StyleSheet.flatten(styledRun(tree, 'struck').props.style)).toMatchObject({textDecorationLine: 'none'});
     });
+
+    test('typing updates the text of a line instead of mounting the line again', () => {
+        const Parent = (): React.JSX.Element => {
+            const [value, setValue] = React.useState('# Title\n\n```\nconst a = 1;\n```');
+
+            return <MarkdownStyledTextInput onChangeText={setValue} selection={{end: 0, start: 0}} value={value} />;
+        };
+        let mounted = 0;
+        let tree: renderer.ReactTestRenderer | undefined;
+
+        renderer.act(() => {
+            tree = renderer.create(
+                <React.StrictMode>
+                    <Parent />
+                </React.StrictMode>,
+            );
+        });
+
+        const input = (): renderer.ReactTestInstance => tree!.root.findByType(TextInput);
+        const lines = (): React.Key[] => (React.Children.toArray(input().props.children) as React.ReactElement[]).map(line => line.key!);
+        const before = lines();
+
+        for (const typed of ['# Title!\n\n```\nconst a = 1;\n```', '# Title!\n\n```\nconst a = 12;\n```']) {
+            renderer.act(() => {
+                input().props.onChangeText(typed);
+            });
+            mounted += lines().filter(key => !before.includes(key)).length;
+        }
+
+        expect(mounted).toBe(0);
+        expect(lines()).toHaveLength(5);
+    });
 });
