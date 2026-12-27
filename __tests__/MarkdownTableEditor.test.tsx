@@ -143,13 +143,17 @@ describe('MarkdownTableEditor', () => {
         ['one\ntwo', 'one two'],
         ['12 Main St\r\nSpringfield\rUSA', '12 Main St Springfield USA'],
         ['line\n', 'line'],
-        ['"one\ntwo"', '"one two"'],
+        // One spreadsheet cell, copied on its own.
+        ['"one\ntwo"', 'one two'],
+        ['"say ""hi"""\r\n', 'say "hi"'],
+        ['"one" "two"', '"one" "two"'],
+        ['"one"\n"two"', '"one" "two"'],
     ])('a paste without a tab stays in its cell: %j', (pasted, expected) => {
         const initial = '| a | b |\n|---|---|\n| x | 1 |\n| below | 2 |\n';
         const {tree, value} = renderEditor({}, initial);
 
         press(cell(tree, 2, 1));
-        // Pasted between "x " and the end of the cell.
+        type(tree, 'x ');
         type(tree, `x ${pasted}`);
         expect(value()).toBe(initial.replace('| x |', `| x ${expected} |`));
         expect(input(tree).props.accessibilityLabel).toBe('row 2, column 1');

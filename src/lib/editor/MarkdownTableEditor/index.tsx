@@ -379,8 +379,10 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
                     last[last.length - 1] = last[last.length - 1]! + cell.text.slice(start + removed);
                     commit(fillTableCells(currentProps.value, currentTable, cell.row, cell.column, values, currentOptions));
                 } else {
-                    // Without a tab a paste belongs to this cell, which holds no line breaks.
-                    const line = cell.text.slice(0, start) + inserted.replace(LINE_BREAK_RE, ' ') + cell.text.slice(start + removed);
+                    // Without a tab a paste belongs to this cell, which holds no line breaks. A spreadsheet cell copied on its own may come in quotes.
+                    const values = inserted.startsWith('"') ? splitTableTsv(inserted) : [];
+                    const pasted = values.length === 1 ? values[0]![0]! : inserted;
+                    const line = cell.text.slice(0, start) + pasted.replace(LINE_BREAK_RE, ' ') + cell.text.slice(start + removed);
 
                     setActive({...cell, text: line});
                     commit(setTableCell(currentProps.value, currentTable, cell.row, cell.column, line, currentOptions));
@@ -440,6 +442,9 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
         setActive(null);
     } else if (active && table && toTableCellMarkdown(active.text) !== (cellAt(table, active.row, active.column)?.markdown ?? '')) {
         setActive({...active, text: cellAt(table, active.row, active.column)?.markdown ?? ''});
+    } else if (active?.live && !editable) {
+        // Locking the grid closes its live cell; still live when it is unlocked, the cell would mount an input that takes the focus.
+        setActive({...active, live: false});
     }
 
     if (!table) {

@@ -191,6 +191,66 @@ describe('MarkdownIslandInput', () => {
         expect(focusedInputs()).toContain(input!.findByType(TextInput).instance);
     });
 
+    test('a row added above the caret does not put the caret into the table', () => {
+        const {tree, value} = renderIslands(`Intro\n\n${TABLE}\n\nOutro`);
+
+        // The parent starts with the caret at the end of the value, and no input has reported one.
+        act(() => cellButton(tree, 'Add row').props.onPress());
+        expect(value()).toBe(`Intro\n\n${TABLE}\n|  |  |\n\nOutro`);
+        expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(1);
+        act(() => cellButton(tree, 'Add row').props.onPress());
+        expect(prose(tree).map(input => input.props.value)).toEqual(['Intro', 'Outro']);
+    });
+
+    test('the reported caret moves with a table edited above it', () => {
+        const {selection, tree, value} = renderIslands(`${TABLE}\n\nMid\n\n${TABLE}\n\nOutro`);
+        const outro = focusProse(tree, 2);
+
+        act(() => mounted(tree, outro)!.props.onSelectionChange({nativeEvent: {selection: {end: 3, start: 2}}}));
+        // A button takes no focus on native platforms.
+        act(() => cellButton(tree, 'Add row').props.onPress());
+        expect(value().slice(selection().start, selection().end)).toBe('t');
+        expect(mounted(tree, outro)!.props.selection).toEqual({end: 3, start: 2});
+
+        // The blur event comes first; the second table must still be there for the focus event of its cell.
+        act(() => cellButton(tree, 'row 2, column 1', 1).props.onPress());
+        act(() => mounted(tree, outro)!.props.onBlur({nativeEvent: {}}));
+        expect(tree.root.findAllByType(MarkdownTableEditor)[1]!.findAllByType(TextInput)).toHaveLength(1);
+
+        // A caret above the edited table stays.
+        const mid = focusProse(tree, 1);
+
+        act(() => mounted(tree, mid)!.props.onSelectionChange({nativeEvent: {selection: {end: 1, start: 1}}}));
+
+        const caret = selection();
+
+        act(() => cellButton(tree, 'Add row', 1).props.onPress());
+        expect(selection()).toEqual(caret);
+    });
+
+    test.each([
+        ['Add column', TABLE],
+        ['Change column alignment', TABLE],
+        ['Remove column', TABLE],
+        // The last cell ends with the table.
+        ['Add row', 'Name | Ops\n---|---\nC++ | 23'],
+    ])('the caret keeps its place in its cell: %s', (action, table) => {
+        const {selection, tree, value} = renderIslands(`Intro\n\n${table}\n\nOutro`);
+
+        act(() => cellButton(tree, action === 'Remove column' ? 'row 2, column 1' : 'row 2, column 2').props.onPress());
+
+        const cell = tree.root.findByType(MarkdownTableEditor).findByType(TextInput);
+
+        act(() => cell.props.onFocus({nativeEvent: {}}));
+        act(() => cell.props.onSelectionChange({nativeEvent: {selection: {end: 2, start: 1}}}));
+
+        const cells = (): string[] => findTables(value())[0]!.rows[1]!.cells.map(({markdown, start}) => (selection().start - start === 1 && selection().end - start === 2 ? 'caret' : markdown));
+
+        act(() => cellButton(tree, action).props.onPress());
+        // Removing a column selects the one after it.
+        expect(cells()).toEqual(action === 'Remove column' ? ['caret'] : ['C++', 'caret']);
+    });
+
     test('adds a blank line when typed text would join a table', () => {
         const {tree, value} = renderIslands(TABLE, {end: 0, start: 0});
 
@@ -398,6 +458,11 @@ describe('MarkdownIslandInput', () => {
 
         act(() => setReadOnly(true));
         expect(tree!.root.findByType(MarkdownTableEditor).findAllByType(TextInput)).toHaveLength(0);
+
+        // An input mounted again would take the focus from wherever it is by now.
+        act(() => setReadOnly(false));
+        expect(tree!.root.findByType(MarkdownTableEditor).findAllByType(TextInput)).toHaveLength(0);
+        expect(cellButton(tree!, 'Remove row').props.disabled).toBe(false);
     });
 
     describe('while a prose input is focused', () => {
@@ -532,6 +597,29 @@ describe('MarkdownIslandInput', () => {
             expect(prose(tree).map(entry => entry.props.value)).toEqual(['Intro', 'Mid', 'Outro']);
         });
 
+        test('"Edit as markdown" of another table keeps its caret when the input loses the focus', () => {
+            const {tree, value} = renderIslands(TWO, {end: 1, start: 1});
+            const intro = focusProse(tree, 0);
+
+            // The button takes no focus; the effect moves it from the first input to the source of the second table.
+            act(() => cellButton(tree, 'Edit table as markdown', 1).props.onPress());
+            expect(focusedInputs()).toContain(prose(tree)[1]!.findByType(TextInput).instance);
+            act(() => mounted(tree, intro)!.props.onBlur({nativeEvent: {}}));
+
+            const caret = `Mid\n\n${SECOND}`.indexOf('4');
+
+            expect(prose(tree).map(input => input.props.value)).toEqual(['Intro', `Mid\n\n${SECOND}\n\nOutro`]);
+            expect(prose(tree)[1]!.props.selection).toEqual({end: caret, start: caret});
+
+            // Leaving the source before it reports a caret does not bring the focus back.
+            const source = focusProse(tree, 1);
+
+            act(() => mounted(tree, source)!.props.onBlur({nativeEvent: {}}));
+            jest.mocked(TextInput.prototype.focus).mockClear();
+            setValue(tree, `${value()}!`);
+            expect(focusedInputs()).toEqual([]);
+        });
+
         test('two tables do not merge when the text between them is deleted', () => {
             const initial = `${TABLE}\n# Mid\n${SECOND}`;
             const {tree, value} = renderIslands(initial, {end: 0, start: 0});
@@ -570,6 +658,38 @@ describe('MarkdownIslandInput', () => {
             act(() => mounted(tree, mid)!.props.onSelectionChange({nativeEvent: {selection: {end: 0, start: 0}}}));
             act(() => mounted(tree, mid)!.props.onBlur({nativeEvent: {}}));
             expect(prose(tree).map(input => input.props.value)).toEqual(['Intro', 'Outro\n']);
+        });
+
+        test('an input focused again right away keeps its text', () => {
+            jest.useFakeTimers();
+
+            try {
+                const {tree} = renderIslands(VALUE, {end: 5, start: 5});
+                const intro = focusProse(tree, 0);
+
+                typeInto(tree, intro, '\n```');
+                act(() => mounted(tree, intro)!.props.onBlur({nativeEvent: {}}));
+                act(() => mounted(tree, intro)!.props.onFocus({nativeEvent: {}}));
+                act(() => {
+                    jest.runAllTimers();
+                });
+                expect(mounted(tree, intro)?.props.value).toBe('Intro\n```');
+            } finally {
+                jest.useRealTimers();
+            }
+        });
+
+        test('the focus can move to text that appeared directly beside the input', () => {
+            const {tree, value} = renderIslands(TWO, {end: 1, start: 1});
+            const mid = focusProse(tree, 1);
+
+            setValue(tree, value().replace('C++ ', 'Rust').replace('2 * 3 |', '2 * 3 |\n\nNew'));
+
+            const added = prose(tree)[1]!.findByType(TextInput).instance;
+
+            act(() => mounted(tree, mid)!.props.onBlur({nativeEvent: {}}));
+            act(() => mounted(tree, added)!.props.onFocus({nativeEvent: {}}));
+            expect(mounted(tree, added)?.props.value).toBe('New');
         });
 
         test('changes from outside around the input leave its text alone', () => {
