@@ -19,6 +19,8 @@ interface ActiveCell {
     reported: MarkdownSelection | null;
     /** The same selection in the input's own text. */
     selection: MarkdownSelection | null;
+    /** The event of `selection` until it is reported, which waits for the render: a typed text and its caret arrive together, before the value shows where the cell is. */
+    unreported: MarkdownSelectionChangeEvent | null;
     /** The input's own text: markdown trims cells, so deriving it from the source would eat a typed trailing space. */
     text: string;
 }
@@ -320,7 +322,9 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
 
             return edit.status !== 'failed';
         };
-        const select = (row: number, column: number): void => setActive({column, live: true, reported: null, row, selection: null, text: cellAt(current().table, row, column)?.markdown ?? ''});
+        /** Applies what the input of a cell sent, unless that cell was left in the meantime. */
+        const updateCell = (cell: ActiveCell, change: Partial<ActiveCell>): void => setActive(currentCell => (currentCell && currentCell.row === cell.row && currentCell.column === cell.column ? {...currentCell, ...change} : currentCell));
+        const select = (row: number, column: number): void => setActive({column, live: true, reported: null, row, selection: null, text: cellAt(current().table, row, column)?.markdown ?? '', unreported: null});
 
         const moveDown = (row: number, column: number): void => {
             const {options: currentOptions, props: currentProps, table: currentTable} = current();
@@ -384,7 +388,7 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
                     const pasted = values.length === 1 ? values[0]![0]! : inserted;
                     const line = cell.text.slice(0, start) + pasted.replace(LINE_BREAK_RE, ' ') + cell.text.slice(start + removed);
 
-                    setActive({...cell, text: line});
+                    updateCell(cell, {text: line});
                     commit(setTableCell(currentProps.value, currentTable, cell.row, cell.column, line, currentOptions));
                 }
             },
@@ -426,13 +430,9 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
             },
             select,
             selectionChange: (cell, event) => {
-                const {props: currentProps, table: currentTable} = current();
                 const {end, start} = event.nativeEvent.selection;
-                const reported = {end: sourceOffset(currentTable, cell.row, cell.column, cell.text, end), start: sourceOffset(currentTable, cell.row, cell.column, cell.text, start)};
 
-                setActive(currentCell => (currentCell && currentCell.row === cell.row && currentCell.column === cell.column ? {...currentCell, reported, selection: {end, start}} : currentCell));
-                // The spread keeps the event's fields; the selection is moved into the whole value.
-                currentProps.onSelectionChange?.({...event, nativeEvent: {...event.nativeEvent, selection: reported}});
+                updateCell(cell, {selection: {end, start}, unreported: event});
             },
         };
     }, []);
@@ -446,6 +446,20 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
         // Locking the grid closes its live cell; still live when it is unlocked, the cell would mount an input that takes the focus.
         setActive({...active, live: false});
     }
+
+    useLayoutEffect(() => {
+        if (!active?.selection || !active.unreported || !table) {
+            return;
+        }
+
+        const {column, row, selection: own, text, unreported} = active;
+        const reported = {end: sourceOffset(table, row, column, text, own.end), start: sourceOffset(table, row, column, text, own.start)};
+
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- marks the event as reported; the parent renders for it anyway
+        setActive({...active, reported, unreported: null});
+        // The spread keeps the event's fields; the selection is moved into the whole value.
+        props.onSelectionChange?.({...unreported, nativeEvent: {...unreported.nativeEvent, selection: reported}});
+    }, [active, props, table]);
 
     if (!table) {
         return null;

@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useMemo, useRef, useState} from 'react';
 import {Pressable, Text, TextInput, type TextInputProps, View} from 'react-native';
 
 import {applyToolbarAction} from '../commands/formatMarkdown';
@@ -8,6 +8,8 @@ import styles from './style';
 import {applyMarkdownShortcut} from '../utils/shortcuts';
 import {useCaret} from '../utils/useCaret';
 import {useCommittedValue} from '../utils/useCommittedValue';
+import {useForwardedInputRef} from '../utils/useForwardedInputRef';
+import {useRefocusedCaret} from '../utils/useRefocus';
 
 import type {MarkdownCommand, MarkdownInputInstance, MarkdownManagedTextInputProps, MarkdownRefComponent, MarkdownSelectionChangeEvent, MarkdownTextInputProps, MarkdownToolbarButtonItem, MarkdownToolbarCommandItem, MarkdownToolbarItem, MarkdownToolbarMenuItem} from '../types';
 
@@ -44,11 +46,14 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
     const [openMenuIndex, setOpenMenuIndex] = useState<number | null>(null);
 
     const {acceptCaret, moveCaret, selection: normalizedSelection, settleCaret} = useCaret(value, selection);
+    const inputRef = useRef<MarkdownInputInstance | null>(null);
+    const setInputRef = useForwardedInputRef(ref, inputRef);
+    const {isRefocusing, restoreCaret} = useRefocusedCaret(inputRef, {...textInputProps, selection: normalizedSelection});
     const disabled = textInputProps.editable === false || textInputProps.readOnly === true;
     const latest = useCommittedValue({disabled, normalizedSelection, onChangeText, onCommand, resolveCommandPayload, value});
 
     const handleSelectionChange = (event: MarkdownSelectionChangeEvent): void => {
-        if (acceptCaret(event.nativeEvent.selection)) {
+        if (!isRefocusing() && acceptCaret(event.nativeEvent.selection)) {
             onSelectionChange?.(event);
         }
     };
@@ -98,6 +103,11 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
         current.onChangeText(result.value);
     };
 
+    const handleFocus: TextInputProps['onFocus'] = event => {
+        restoreCaret();
+        textInputProps.onFocus?.(event);
+    };
+
     const handleContentSizeChange = (event: Parameters<NonNullable<TextInputProps['onContentSizeChange']>>[0]): void => {
         setContentHeight(event.nativeEvent.contentSize.height);
         textInputProps.onContentSizeChange?.(event);
@@ -122,7 +132,7 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
         onChangeText(nextValue);
     };
 
-    const inputProps: MarkdownManagedTextInputProps = {...textInputProps, multiline, numberOfLines, onChangeText: handleChangeText, onContentSizeChange: handleContentSizeChange, onSelectionChange: handleSelectionChange, selection: normalizedSelection, style: computedInputStyle, value};
+    const inputProps: MarkdownManagedTextInputProps = {...textInputProps, multiline, numberOfLines, onChangeText: handleChangeText, onContentSizeChange: handleContentSizeChange, onFocus: handleFocus, onSelectionChange: handleSelectionChange, selection: normalizedSelection, style: computedInputStyle, value};
 
     return (
         <View style={styles.container}>
@@ -176,7 +186,7 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
                     })}
                 </View>
             ) : null}
-            {InputComponent ? <InputComponent {...inputProps} ref={ref} /> : <TextInput {...inputProps} ref={ref} />}
+            {InputComponent ? <InputComponent {...inputProps} ref={setInputRef} /> : <TextInput {...inputProps} ref={setInputRef} />}
         </View>
     );
 });

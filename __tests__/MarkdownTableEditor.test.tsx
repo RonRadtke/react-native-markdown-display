@@ -281,6 +281,20 @@ describe('MarkdownTableEditor', () => {
         expect(input(tree!).props.selection).toEqual({end: 6, start: 6});
     });
 
+    test('a text a cell sent before it was left does not show in the next cell', () => {
+        const {tree, value} = renderEditor();
+
+        press(cell(tree, 2, 1));
+
+        const {onChangeText} = input(tree).props;
+
+        press(cell(tree, 2, 2));
+        renderer.act(() => onChangeText('late'));
+
+        expect(input(tree).props.value).toBe('2 * 3');
+        expect(findTables(value())[0]!.rows[1]!.cells.map(({markdown}) => markdown)).toEqual(['late', '2 * 3']);
+    });
+
     test('the actions edit rows, columns and alignment of the selected cell', () => {
         const table = findTables(VALUE)[0]!;
         const run = (label: string, expected: string): void => {

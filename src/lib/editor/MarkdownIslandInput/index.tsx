@@ -6,6 +6,7 @@ import MarkdownTableEditor, {type MarkdownTableCellInputProps, MarkdownTableIsla
 import styles from './style';
 import {buildMarkdownEditorModel, type MarkdownSpanOptions} from '../utils/markdownSpans';
 import {findTables, type MarkdownTable} from '../utils/tableModel';
+import {refocus} from '../utils/useRefocus';
 
 import type {MarkdownInputInstance, MarkdownRefComponent, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextInputProps, MarkdownTableExitDirection} from '../types';
 
@@ -82,12 +83,24 @@ const BREAK_RE = /^(?:\r\n|\r|\n)/;
 
 const countBreaks = (text: string): number => (text.match(/\r\n|\r|\n/g) ?? []).length;
 
-const assignRef = (ref: React.ForwardedRef<MarkdownInputInstance>, instance: MarkdownInputInstance | null): void => {
+/** Attaches a forwarded ref; returns how to detach it: by the cleanup a React 19 callback ref returns, else with null. */
+const attachRef = (ref: React.ForwardedRef<MarkdownInputInstance>, instance: MarkdownInputInstance): (() => void) => {
     if (typeof ref === 'function') {
-        ref(instance);
-    } else if (ref) {
+        // The forwardRef typing only says void.
+        const cleanup = (ref as (input: MarkdownInputInstance | null) => void | (() => void))(instance);
+
+        return typeof cleanup === 'function' ? cleanup : () => ref(null);
+    }
+
+    if (ref) {
         ref.current = instance;
     }
+
+    return () => {
+        if (ref) {
+            ref.current = null;
+        }
+    };
 };
 
 const readPart = (value: string, options: MarkdownSpanOptions): MarkdownTablePart => {
@@ -257,7 +270,10 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
     const focusedKey = useRef<string | null>(null);
     const caretKey = useRef(FIRST_KEY);
     const pointed = useRef<MarkdownInputInstance | null>(null);
+    const detachRef = useRef<(() => void) | null>(null);
     const resplit = useRef<ReturnType<typeof setTimeout> | null>(null);
+    /** Where the text typed last lies in the value it was sent in, until that is rendered: its caret arrives before. */
+    const typedRange = useRef<{end: number; innerStart: number; key: string} | null>(null);
     /** The last selection event of an input, sent again when a grid edit moves the caret. */
     const caretEvent = useRef<MarkdownSelectionChangeEvent | null>(null);
     const identity = useMemo(() => (tableIds.value !== value || tableIds.head !== head || tableIds.tail !== tail ? carryIds(tableIds, value, head, tail) : tableIds), [head, tableIds, tail, value]);
@@ -280,8 +296,9 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
         const target = inputs.current.get(focusedKey.current ?? '') ?? inputs.current.get(caretKey.current) ?? inputs.current.get(FIRST_KEY) ?? null;
 
         if (pointed.current !== target) {
+            detachRef.current?.();
             pointed.current = target;
-            assignRef(ref, target);
+            detachRef.current = target ? attachRef(ref, target) : null;
         }
     }, [ref]);
 
@@ -346,10 +363,14 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
         repoint();
     }, [proseWithCaret, repoint]);
 
+    useLayoutEffect(() => {
+        typedRange.current = null;
+    });
+
     // "Edit as markdown" and Tab out of a grid move the focus into a prose input once it is mounted.
     useEffect(() => {
         if (pendingCaret !== null) {
-            inputs.current.get(findProse(pendingCaret))?.focus();
+            refocus(inputs.current.get(findProse(pendingCaret)) ?? null);
         }
     });
 
@@ -428,6 +449,7 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
 
         // A rejected change (nothing fits, or the blank lines do not) is reverted by the prose input.
         if (next !== value && fits(next)) {
+            typedRange.current = {end: segment.start + lead.length + text.length + trail.length, innerStart: segment.start + lead.length, key: segment.key};
             setFocused(current => (current?.key === segment.key ? {...current, lead, trail, value: next} : current));
             onChangeText(next);
         }
@@ -498,7 +520,10 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
         const below = segments[position + 1];
 
         if (above?.kind === 'prose' && below?.kind === 'prose') {
-            setFocused({head: above.start, key: focused?.key === below.key ? below.key : above.key, lead: above.lead, split, tail: value.length - below.end, trail: below.trail, value});
+            // An input that had no focus yet cannot take a new text and the caret together (see `MarkdownStyledTextInput`), so a new one is mounted.
+            const key = focused && (focused.key === above.key || focused.key === below.key) ? focused.key : `${above.key}:source`;
+
+            setFocused({head: above.start, key, lead: above.lead, split, tail: value.length - below.end, trail: below.trail, value});
             setActiveTable(null);
             setPendingCaret(caret);
         }
@@ -564,8 +589,8 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
                                 onChangeText={text => changeProse(segment, text)}
                                 onFocus={event => handleProseFocus(segment, event)}
                                 onSelectionChange={event => {
-                                    const max = segment.end - segment.innerStart;
-                                    const whole = (offset: number): number => segment.innerStart + Math.min(Math.max(offset, 0), max);
+                                    const {end, innerStart} = typedRange.current?.key === segment.key ? typedRange.current : segment;
+                                    const whole = (offset: number): number => Math.min(innerStart + Math.max(offset, 0), end);
 
                                     reportSelection(event, whole(event.nativeEvent.selection.start), whole(event.nativeEvent.selection.end));
                                 }}

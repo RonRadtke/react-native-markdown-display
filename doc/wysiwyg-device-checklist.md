@@ -28,6 +28,10 @@ says, on a real iPhone, and choose "Rich text".
 9. [ ] Type an emoji, then `*x*`: note whether `x` turns italic at once or only after the next key.
 10. [ ] Turn on "Table grids" and insert a table: tap a cell, type, move on with Enter; the keyboard stays
         open and the text is in the right cell.
+11. [ ] With `- a` and `- b` in two lines put the caret at the start of the second line and press the bullet
+        button: the marker disappears, the caret stays at the start of the line, and the text does not flicker.
+12. [ ] With a table as a grid and text below it, type `XYZ` at the end of that text: the letters stay in this
+        order.
 
 ## Typing and caret
 

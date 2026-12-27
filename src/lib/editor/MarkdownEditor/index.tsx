@@ -15,6 +15,7 @@ import {applyMarkdownShortcut} from '../utils/shortcuts';
 import {useCaret} from '../utils/useCaret';
 import {useCommittedValue} from '../utils/useCommittedValue';
 import {useForwardedInputRef} from '../utils/useForwardedInputRef';
+import {refocus} from '../utils/useRefocus';
 
 import type {MarkdownCommand, MarkdownCommandResult, MarkdownEditorMode, MarkdownEditorProps, MarkdownInlineFormat, MarkdownInputInstance, MarkdownRefComponent, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextOptions, MarkdownToolbarAction} from '../types';
 
@@ -60,7 +61,7 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
     // Each mode has its own native input: keep the keyboard open when the mode changes while typing.
     useLayoutEffect(() => {
         if (isFocusedRef.current) {
-            inputRef.current?.focus();
+            refocus(inputRef.current);
         }
     }, [mode]);
 

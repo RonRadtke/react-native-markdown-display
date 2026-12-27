@@ -888,6 +888,25 @@ describe('MarkdownIslandInput', () => {
         expect(ref.current === next).toBe(true);
     });
 
+    test('runs the cleanup of a React 19 callback ref when it points to another input', () => {
+        const calls: string[] = [];
+        const ref = (instance: TextInput | null): (() => void) => {
+            calls.push(instance ? 'attach' : 'null');
+
+            return () => calls.push('cleanup');
+        };
+        const {tree} = renderIslands(VALUE, {end: 1, start: 1}, {ref});
+
+        expect(calls).toEqual(['attach']);
+
+        act(() => cellButton(tree, 'row 2, column 1').props.onPress());
+        expect(calls).toEqual(['attach', 'cleanup', 'attach']);
+
+        act(() => tree.unmount());
+        expect(calls.filter(call => call === 'null')).toEqual([]);
+        expect(calls.filter(call => call === 'attach')).toHaveLength(calls.filter(call => call === 'cleanup').length);
+    });
+
     test('a table above the cell limit stays source', () => {
         const table = (rows: number): string => ['| a | b | c | d | e |', '|---|---|---|---|---|', ...Array.from({length: rows - 1}, (_, row) => `| ${row} | x | x | x | x |`)].join('\n');
         const doc = (rows: number): string => `Intro\n\n${table(rows)}\n\nOutro`;
