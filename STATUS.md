@@ -61,14 +61,14 @@ This library serves a dual role in an AI chat interface (similar to Claude or Ch
 
 | Test file | Tests | What it covers |
 |---|---|---|
-| `editorCommands.test.ts` | 174 | Every `formatMarkdown` action: wrap, unwrap, toggle, edge cases, commands beside a table |
+| `editorCommands.test.ts` | 179 | Every `formatMarkdown` action: wrap, unwrap, toggle, edge cases, commands beside a table |
 | `markdownSpans.test.ts` | 67 | Span parser: line and document parity with markdown-it (inline and block formats), invariants, block rules, nesting limits, toolbar state |
 | `editorToggleFormat.test.ts` | 103 | Format buttons: taking a format off or giving it to nested, quoted and multi-line text, block markers, links and code, second press |
-| `nativeCaret.native.test.tsx` | 71 (iOS), 81 (Android) | Caret and text order on a model of the native inputs after commands, Enter, typing, refused text, mode switches and in grids |
+| `nativeCaret.native.test.tsx` | 72 (iOS), 83 (Android) | Caret and text order on a model of the native inputs after commands, Enter, typing, refused text, mode switches and in grids |
 | `MarkdownComposer.test.tsx` | 21 | Compact/expanded modes, prompts, preview |
-| `MarkdownEditor.test.tsx` | 47 | Modes, shared selection, commands, Enter continuation, toolbar highlighting, table grids |
+| `MarkdownEditor.test.tsx` | 48 | Modes, shared selection, commands, Enter continuation, toolbar highlighting, table grids |
 | `tableModel.test.ts` | 39 | Table model: grid parity with markdown-it by fuzz, cell and structural edits, TSV paste |
-| `MarkdownIslandInput.test.tsx` | 55 | Splitting at tables, splicing, whole-value selections, focus and keys, `maxLength`, ref |
+| `MarkdownIslandInput.test.tsx` | 58 | Splitting at tables, splicing, whole-value selections, focus and keys, `maxLength`, ref |
 | `MarkdownTableEditor.test.tsx` | 30 | Live cell, escaping, Enter and Tab, paste, actions, selection, accessibility |
 | `MarkdownTextInput.test.tsx` | 32 | Component rendering, toolbar interaction, `onCommand` hook, format buttons in every input |
 | `sealIncompleteMarkdown.test.ts` | 16 | Fence detection: 3/4 backtick, tilde, language tags, mixed fences |

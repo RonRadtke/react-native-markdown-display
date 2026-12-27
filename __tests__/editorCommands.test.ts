@@ -500,6 +500,11 @@ describe('commands next to a table', () => {
         ['in the next cell of a table in a quote', '> | A | B |\n> |---|---|\n> | C | ¦', '> | A | B |\n> |---|---|\n> | C | **[text]**'],
         ['behind a header without rows', '| A | B |\n|---|---|¦', '| A | B |\n|---|---|\n\n**[text]**'],
         ['in front of spaces behind the last pipe', `${table}¦ `, `${table} \n\n**[text]**`],
+        ['in front of a table in a list item', '- Fruit\n\n  ¦| a |\n  |---|\n\n  End\n- Bread', '- Fruit\n\n  **[text]**\n\n  | a |\n  |---|\n\n  End\n- Bread'],
+        ['behind a table in a list item', '1. Prices:\n\n   | a |\n   |---|\n   | 1 |¦\n\n   End\n2. Pay', '1. Prices:\n\n   | a |\n   |---|\n   | 1 |\n\n   **[text]**\n\n   End\n2. Pay'],
+        ['below a table in a list item', '1. Prices:\n\n   | a |\n   |---|\n   | 1 |\n¦\n   End\n   - mail\n2. Pay', '1. Prices:\n\n   | a |\n   |---|\n   | 1 |\n\n   **[text]**\n\n   End\n   - mail\n2. Pay'],
+        ['behind a table in a nested item', '- Fruit\n  - | a |\n    |---|¦\n  - Pears\n- Bread', '- Fruit\n  - | a |\n    |---|\n\n    **[text]**\n\n  - Pears\n- Bread'],
+        ['behind a row that starts with an escaped pipe', 'a | b\n--|--\n\\|| c |¦', 'a | b\n--|--\n\\|| c |\n\n**[text]**'],
         ['in front of an indented table', '  ¦| a |\n  |---|', '**[text]**\n\n  | a |\n  |---|'],
     ])('a format without a selection keeps the table: %s', (_name, marked, expected) => {
         expect(run(marked, (value, selection) => applyInlineFormat(value, selection, 'bold'))).toBe(expected);

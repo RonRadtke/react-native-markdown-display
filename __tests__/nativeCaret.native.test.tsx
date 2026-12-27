@@ -598,6 +598,21 @@ describe.each(Platform.OS === 'ios' ? (['before the focus'] as const) : (['befor
         expect(device.value()).toBe(value.replace('Intro', `${expected}**text**`));
     });
 
+    test('takes the command where the focus is after a refused character and a tap into a cell at once', async () => {
+        const device = createDevice(value, {caretEvent, isSplit: true, tableEditing: 'grid', transform: rejectHash});
+
+        device.tap('Intro');
+        wait();
+        device.batch(() => {
+            device.type('#');
+            void device.press('row 2, column 1');
+        });
+        wait();
+        await device.press('Bold');
+
+        expect(device.value()).toBe(value.replace('Intro', 'Intro**text**'));
+    });
+
     test('takes the command after the parent put text in front', async () => {
         const device = createDevice(value, {caretEvent, isSplit: true, tableEditing: 'grid', transform: next => (next.startsWith('Hello') ? next : `Hello\n\n${next}`)});
 

@@ -491,6 +491,23 @@ describe('MarkdownIslandInput', () => {
             expect(tree.root.findAllByType(MarkdownTableEditor)).toHaveLength(1);
         });
 
+        test.each([
+            ['the whole text', {end: VALUE.length, start: 0}],
+            ['a cell', {end: 33, start: 32}],
+            ['another input', {end: 2, start: 2}],
+        ])('a selection the parent sets to %s stays', (_name, chosen) => {
+            const {selection, tree} = renderIslands(VALUE);
+            const outro = focusProse(tree, 1);
+
+            act(() => mounted(tree, outro)!.props.onSelectionChange({nativeEvent: {selection: {end: 5, start: 5}}}));
+            act(() => tree.root.findByType(MarkdownIslandInput).props.onSelectionChange({nativeEvent: {selection: chosen}}));
+            act(() => {
+                jest.advanceTimersByTime(500);
+            });
+
+            expect(selection()).toEqual(chosen);
+        });
+
         test('a fence typed between two tables stays in its input', () => {
             const {tree, value} = renderIslands(TWO, {end: 1, start: 1});
             const mid = focusProse(tree, 1);

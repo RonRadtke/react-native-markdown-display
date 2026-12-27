@@ -390,6 +390,21 @@ describe('MarkdownEditor', () => {
         });
     });
 
+    test('keeps the focus when the tables become grids while the user types', () => {
+        const focus = TextInput.prototype.focus as jest.Mock;
+        const create = (tableEditing: 'grid' | 'source'): React.JSX.Element => <MarkdownEditor autoFocus mode="wysiwyg" onChangeText={() => undefined} tableEditing={tableEditing} value="hello" />;
+        let tree: renderer.ReactTestRenderer | undefined;
+
+        renderer.act(() => {
+            tree = renderer.create(create('source'));
+        });
+        renderer.act(() => tree!.root.findByType(TextInput).props.onFocus({nativeEvent: {}}));
+        focus.mockClear();
+        renderer.act(() => tree!.update(create('grid')));
+
+        expect(focus.mock.contexts.map(input => input === tree!.root.findByType(TextInput).instance)).toEqual([true]);
+    });
+
     test.each(['grid', 'source'] as const)('autoFocus counts until an input had the focus, tables as %s', tableEditing => {
         const create = (mode: MarkdownEditorMode): React.JSX.Element => <MarkdownEditor autoFocus mode={mode} onChangeText={() => undefined} tableEditing={tableEditing} value="hello" />;
         let tree: renderer.ReactTestRenderer | undefined;

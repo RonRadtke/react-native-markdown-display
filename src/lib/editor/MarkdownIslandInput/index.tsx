@@ -566,9 +566,12 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
 
     const isStray = pendingCaret === null && findStrayInput(view) !== undefined;
     const returnCaret = useCommittedValue((): void => {
-        const input = findStrayInput(now());
+        const current = now();
+        const input = findStrayInput(current);
+        const reported = caretEvent.current?.nativeEvent.selection;
 
-        if (input && enteredKey.current === input.key && caretEvent.current) {
+        // A selection that no input reported comes from the parent and stays.
+        if (input && enteredKey.current === input.key && caretEvent.current && reported?.start === current.selection.start && reported.end === current.selection.end) {
             const end = input.innerStart + input.inner.length;
 
             reportProse(caretEvent.current, {end, start: end});
@@ -736,6 +739,7 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
 
                                     cancelResplit();
                                     focusedKey.current = CELL_KEY;
+                                    enteredKey.current = null;
                                     repoint();
 
                                     if (latest.current.focused && !areTables([grid])) {

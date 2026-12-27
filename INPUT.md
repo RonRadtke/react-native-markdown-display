@@ -508,7 +508,7 @@ Bold, italic, strikethrough, underline and inline code work the same in `Markdow
 
 Without selected text, the button removes the format around the caret or inserts a placeholder. Directly beside text that has the format the placeholder becomes a part of it, because `**one****two**` does not read as two bold words.
 
-In front of a table with outer pipes, behind its last row or on the empty line directly below it, the placeholder goes onto a line of its own with a blank line between, because the table would take it in otherwise; links and wrap actions do the same. In a last row that still has fewer cells than the header it starts the next cell. In a quote only the end of the table is recognised.
+In front of a table with outer pipes, behind its last row or on the empty line directly below it, the placeholder goes onto a line of its own with a blank line between, because the table would take it in otherwise; links and wrap actions do the same. In a last row that still has fewer cells than the header it starts the next cell. In a quote, or with the table on the line of a list marker, only the end of the table is recognised.
 
 ## `MarkdownTextInput` Props
 

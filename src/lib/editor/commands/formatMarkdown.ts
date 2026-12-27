@@ -1,5 +1,5 @@
 import type {MarkdownBlockFormat, MarkdownCommandResult, MarkdownInlineFormat, MarkdownLinkPayload, MarkdownSelection, MarkdownTablePayload, MarkdownToolbarAction, MarkdownToolbarInsertAction, MarkdownToolbarWrapAction} from '../types';
-import {findFenceAt, findItemEnd, findJoinedLinesAt, findTextAboveTable, getBlockRange, getBlocksBelow, getLineIndex, getMarkerColumn, type MarkdownFence, parseBlocks} from '../utils/blocks';
+import {findFenceAt, findItemEnd, findJoinedLinesAt, findTextAboveTable, getBlockRange, getBlocksBelow, getLineIndex, getMarkerColumn, type Block, type MarkdownFence, parseBlocks} from '../utils/blocks';
 import {getColumnIndex, getColumns, getContentColumn, getLineEnd, getLineStart, isBlank, isInItem, parseLinePrefix} from '../utils/lines';
 import {normalizeSelection} from '../utils/selection';
 import {applyLineMarker, editLines, type LineMarker} from './lineMarkers';
@@ -63,13 +63,14 @@ const countLineBreaks = (value: string, from: number, step: -1 | 1): number => {
 
 /**
  * Inserts lines of their own at the caret's line, or table: in place of a blank line, above a line the caret starts,
- * otherwise below it. They end a list, so they go behind an item that would lose lines to them.
+ * otherwise below it. They end a list, so they go behind an item that would lose lines to them, unless they are indented
+ * to stay in it.
  */
-const insertLines = (value: string, offset: number, text: string, distance: number, selected: MarkdownSelection): MarkdownCommandResult => {
+const insertLines = (value: string, offset: number, text: string, distance: number, selected: MarkdownSelection, isIndented = false): MarkdownCommandResult => {
     const blocks = parseBlocks(value);
     const {end: lineEnd, start: lineStart} = findJoinedLinesAt(value, offset, blocks) ?? {end: getLineEnd(value, offset), start: getLineStart(value, offset)};
     const blank = isBlank(value.slice(lineStart, lineEnd));
-    const itemEnd = findItemEnd(value, !blank && offset === lineStart ? lineStart : lineEnd, blocks);
+    const itemEnd = isIndented ? null : findItemEnd(value, !blank && offset === lineStart ? lineStart : lineEnd, blocks);
     const from = itemEnd ?? (blank || offset === lineStart ? lineStart : lineEnd);
     const to = blank && itemEnd === null ? lineEnd : from;
     const before = from === 0 ? '' : '\n'.repeat(Math.max(distance - countLineBreaks(value, from - 1, -1), 0));
@@ -80,16 +81,12 @@ const insertLines = (value: string, offset: number, text: string, distance: numb
 };
 
 /** Whether text at the caret would become a part of a table: in front of its first pipe, behind the last one of its last row, or on the blank line directly below it. */
-const isBesideTable = (value: string, offset: number): boolean => {
-    if (!value.includes('|')) {
-        return false;
-    }
-
+const isBesideTable = (value: string, offset: number, blocks: readonly Block[]): boolean => {
     const line = getLineIndex(value, offset);
     const before = value.slice(getLineStart(value, offset), offset);
     const after = value.slice(offset, getLineEnd(value, offset));
 
-    return parseBlocks(value).some(({endLine, startLine, token}) => {
+    return blocks.some(({endLine, startLine, token}) => {
         if (token.type !== 'table_open' || line < startLine || line > endLine) {
             return false;
         }
@@ -103,7 +100,7 @@ const isBesideTable = (value: string, offset: number): boolean => {
         }
 
         // In a row that still has fewer cells than the header, the last pipe opens the next one.
-        const row = parseLinePrefix(before).text.trim().replace(/\\\|/g, '');
+        const row = parseLinePrefix(before).text.trim().replace(/\\\|/g, 'x');
         const closedCells = row.split('|').length - (row.startsWith('|') ? 2 : 1);
         const columns = value.split('\n')[startLine + 1]!.match(/-+/g)!.length;
 
@@ -113,13 +110,19 @@ const isBesideTable = (value: string, offset: number): boolean => {
 
 /** Inserts inline markdown at the caret or in place of the selection; beside a table it goes onto a line of its own. */
 const insertInline = (value: string, {end, start}: MarkdownSelection, text: string, selected: MarkdownSelection): MarkdownCommandResult => {
-    if (start === end && isBesideTable(value, start)) {
-        const lineStart = getLineStart(value, start);
+    const blocks = start === end && value.includes('|') ? parseBlocks(value) : [];
 
-        return insertLines(value, isBlank(value.slice(lineStart, start)) ? lineStart : start, text, 2, selected);
+    if (!isBesideTable(value, start, blocks)) {
+        return createResult(value.slice(0, start) + text + value.slice(end), {start: start + selected.start, end: start + selected.end});
     }
 
-    return createResult(value.slice(0, start) + text + value.slice(end), {start: start + selected.start, end: start + selected.end});
+    const lineStart = getLineStart(value, start);
+    const isAtStart = isBlank(value.slice(lineStart, start));
+    // The indentation of the table keeps the line in the list item of the table.
+    const row = isAtStart && isBlank(value.slice(start, getLineEnd(value, start))) ? lineStart - 1 : start;
+    const column = getMarkerColumn(value, {end: getLineEnd(value, row), start: getLineStart(value, row)}, blocks);
+
+    return insertLines(value, isAtStart ? lineStart : start, ' '.repeat(column) + text, 2, {start: column + selected.start, end: column + selected.end}, column > 0);
 };
 
 /** Stands where the user types the text of a new format. */

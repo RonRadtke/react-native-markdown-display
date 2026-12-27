@@ -56,12 +56,12 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
         return new Set([...[...active].filter(command => !isInlineCommand(command)), ...getInlineFormats(value, selection, options)]);
     }, [selection, styleOptions.markdownit, styleOptions.underline, value]);
 
-    // Each mode has its own native input: keep the keyboard open when the mode changes while typing.
+    // Each mode and input component has its own native input: keep the keyboard open when they change while typing.
     useLayoutEffect(() => {
         if (isFocusedRef.current) {
             refocus(inputRef.current);
         }
-    }, [mode]);
+    }, [mode, richInput]);
 
     const changeMode = (nextMode: MarkdownEditorMode): void => {
         if (nextMode === mode) {
