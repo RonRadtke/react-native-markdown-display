@@ -515,6 +515,13 @@ describe('commands next to a table', () => {
         expect(run(`¦${table}`, (value, selection) => applyToolbarWrapAction(value, selection, {placeholder: 'x', prefix: '<', suffix: '>', type: 'wrap'}))).toBe(`<[x]>\n\n${table}`);
     });
 
+    test.each([
+        ['behind the table', '- Prices\n\n  | a |\n  |---|\n¦\nThe end', '- Prices\n\n  | a |\n  |---|\n\n  ```\n  [code]\n\n  more\n  ```\n\nThe end'],
+        ['in front of the table', '- Prices\n\n  ¦| a |\n  |---|', '- Prices\n\n  ```\n  [code]\n\n  more\n  ```\n\n  | a |\n  |---|'],
+    ])('a wrap action of several lines stays in the list item with all of them: %s', (_name, marked, expected) => {
+        expect(run(marked, (value, selection) => applyToolbarWrapAction(value, selection, {placeholder: 'code', prefix: '```\n', suffix: '\n\nmore\n```', type: 'wrap'}))).toBe(expected);
+    });
+
     test('a code block goes below the row with the caret', () => {
         expect(block('| a¦ |\n|---|\n| b |', 'code-block')).toBe('| a |\n|---|\n| b |\n```\n[\n]\n```');
     });

@@ -180,7 +180,7 @@ interface InlineState {
 /** markdown-it reads a surrogate without its partner as U+FFFD. */
 const wholeCodePoint = (code: number): number => (code >= 0xd800 && code <= 0xdfff ? 0xfffd : code);
 
-const codePointBefore = (src: string, pos: number): number => {
+export const codePointBefore = (src: string, pos: number): number => {
     const pair = pos > 1 ? src.codePointAt(pos - 2)! : 0;
 
     return pair > 0xffff ? pair : wholeCodePoint(src.charCodeAt(pos - 1));

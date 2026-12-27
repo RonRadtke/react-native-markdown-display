@@ -118,11 +118,15 @@ const insertInline = (value: string, {end, start}: MarkdownSelection, text: stri
 
     const lineStart = getLineStart(value, start);
     const isAtStart = isBlank(value.slice(lineStart, start));
-    // The indentation of the table keeps the line in the list item of the table.
+    // The indentation of the table keeps the text in the list item of the table, all lines of a wrap action included.
     const row = isAtStart && isBlank(value.slice(start, getLineEnd(value, start))) ? lineStart - 1 : start;
     const column = getMarkerColumn(value, {end: getLineEnd(value, row), start: getLineStart(value, row)}, blocks);
 
-    return insertLines(value, isAtStart ? lineStart : start, ' '.repeat(column) + text, 2, {start: column + selected.start, end: column + selected.end}, column > 0);
+    const indent = ' '.repeat(column);
+    const indentLines = (part: string): string => indent + part.replace(/\n(?=[^\r\n])/g, `\n${indent}`);
+    const toIndented = (offset: number): number => indentLines(text.slice(0, offset + 1)).length - (offset < text.length ? 1 : 0);
+
+    return insertLines(value, isAtStart ? lineStart : start, indentLines(text), 2, {start: toIndented(selected.start), end: toIndented(selected.end)}, column > 0);
 };
 
 /** Stands where the user types the text of a new format. */

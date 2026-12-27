@@ -1,5 +1,5 @@
 import {PLACEHOLDER} from './formatMarkdown';
-import {buildInlineRanges, buildMarkdownSpans, isPunctuation} from '../utils/markdownSpans';
+import {buildInlineRanges, buildMarkdownSpans, codePointBefore, isPunctuation} from '../utils/markdownSpans';
 
 import type {MarkdownCommandResult, MarkdownInlineFormat, MarkdownSelection} from '../types';
 import type {Interval, MarkdownSpan, MarkdownSpanOptions, MarkdownSpanType} from '../utils/markdownSpans';
@@ -527,7 +527,7 @@ const findJoint = (value: string, {passages}: Reading, caret: number, format: Ma
         // Outer spans come first, so `***a***` leads through the italic text to the bold one. In `**_a_**` and `**~~a.~~**` the text goes into the inner format, too, whose marker would not count between it and a letter or full stop.
         for (const span of spans) {
             const marker = value[joint + offset];
-            const isFragile = isContainer(span) && span.type !== 'link' && (marker === '_' || isPunctuation(value.charCodeAt(span[inner] + offset)));
+            const isFragile = isContainer(span) && span.type !== 'link' && (marker === '_' || isPunctuation(offset < 0 ? codePointBefore(value, span[inner]) : value.codePointAt(span[inner])!));
 
             if (span[edge] === joint && (isFound ? isFragile : marker === value[caret + offset])) {
                 isFound ||= span.type === format;

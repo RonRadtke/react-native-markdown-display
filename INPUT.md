@@ -506,7 +506,7 @@ Bold, italic, strikethrough, underline and inline code work the same in `Markdow
 - The buttons do not know the bare URLs that a parser with `linkify: true` turns into links. A format given to such a URL, or to a part of it, can end up in the link.
 - Text that would turn into a block marker without its format gets a backslash: `**1. Title**` becomes `1\. Title`.
 
-Without selected text, the button removes the format around the caret or inserts a placeholder. Directly beside text that has the format the placeholder becomes a part of it, because `**one****two**` does not read as two bold words.
+Without selected text, the button removes the format around the caret or inserts a placeholder. Directly beside text that has the format the placeholder becomes a part of it, because `**one****two**` does not read as two bold words. Pressing the button again before typing takes the format off the placeholder; punctuation, code or a link directly in front of it loses the format as well, because `**Note:**text` does not read as bold.
 
 In front of a table with outer pipes, behind its last row or on the empty line directly below it, the placeholder goes onto a line of its own with a blank line between, because the table would take it in otherwise; links and wrap actions do the same. In a last row that still has fewer cells than the header it starts the next cell. In a quote, or with the table on the line of a list marker, only the end of the table is recognised.
 

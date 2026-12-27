@@ -153,6 +153,8 @@ describe('toggleInlineFormat', () => {
         ['**_both_**⟦⟧', 'bold', '**_both⟦text⟧_**'],
         ['⟦⟧**_both_**', 'bold', '**_⟦text⟧both_**'],
         ['~~**Done.**~~⟦⟧', 'strikethrough', '~~**Done.⟦text⟧**~~'],
+        ['***Done 🎉***⟦⟧', 'italic', '***Done 🎉⟦text⟧***'],
+        ['⟦⟧_**🎉 done**_', 'italic', '_**⟦text⟧🎉 done**_'],
         ['**run `code.`**⟦⟧', 'bold', '**run `code.`⟦text⟧**'],
         ['**see [docs.](url)**⟦⟧', 'bold', '**see [docs.](url)⟦text⟧**'],
         ['| **a**⟦⟧ | b |\n|---|---|', 'bold', '| **a⟦text⟧** | b |\n|---|---|'],
