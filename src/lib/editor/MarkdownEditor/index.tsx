@@ -47,7 +47,7 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
     const disabled = textInputProps.editable === false || textInputProps.readOnly === true;
     const outerStyleOptions = useContext(MarkdownStyledTextContext);
     const styleOptions = useMemo<MarkdownStyledTextOptions>(() => ({colorScheme: colorScheme ?? outerStyleOptions.colorScheme, formatStyles: formatStyles ?? outerStyleOptions.formatStyles, markdownit: markdownit ?? outerStyleOptions.markdownit, underline: underline ?? outerStyleOptions.underline}), [colorScheme, formatStyles, markdownit, outerStyleOptions, underline]);
-    const {findOrigin, isPending, openFormat, trackCaret, trackText} = useOpenFormat(value, styleOptions);
+    const {findBefore, findOrigin, isPending, openFormat, trackCaret, trackText} = useOpenFormat(value, styleOptions);
     const latest = useCommittedValue({disabled, onChangeText, openFormat, resolveCommandPayload, selection, value});
     const activeCommands = useMemo(() => {
         const options = {markdownit: styleOptions.markdownit, openFormat, underline: styleOptions.underline};
@@ -81,19 +81,20 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
     };
 
     const handleChangeText = (nextValue: string): void => {
-        const shortcut = enableShortcuts ? applyMarkdownShortcut({caretOrigin: findOrigin(selection), nextValue, previousSelection: selection, previousValue: value}, {...styleOptions, openFormat}) : null;
+        const before = findBefore(nextValue, {openFormat, selection, value});
+        const shortcut = enableShortcuts ? applyMarkdownShortcut({caretOrigin: findOrigin(before.selection), nextValue, previousSelection: before.selection, previousValue: before.value}, {...styleOptions, openFormat: before.openFormat}) : null;
 
         if (shortcut) {
-            const rawCaret = selection.start + 1;
+            const rawCaret = before.selection.start + 1;
 
             moveCaret(shortcut, {selection, value}, {start: rawCaret, end: rawCaret});
-            trackText(shortcut, {openFormat, selection, value});
+            trackText(shortcut, before);
             onChangeText(shortcut.value);
             return;
         }
 
         settleCaret();
-        trackText(nextValue, {openFormat, selection, value});
+        trackText(nextValue, before);
         onChangeText(nextValue);
     };
 

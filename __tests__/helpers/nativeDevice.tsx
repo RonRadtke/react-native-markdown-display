@@ -120,6 +120,8 @@ export interface Device {
     /** The user closes the keyboard. */
     blur: () => void;
     isStyled: () => boolean;
+    /** The user does `next` after JavaScript has handled `first`, but before the native side has its answer. */
+    overtake: (first: () => unknown, next: () => void) => Promise<void>;
     /** What the parent of the editor was told about the caret last. */
     lastReported: () => MarkdownSelection | null;
     /** The parent changes the text on its own. */
@@ -494,6 +496,17 @@ export const createDevice = (initial: string, {caretEvent = 'before the focus', 
         lastReported: () => reported,
         edit: change => {
             renderer.act(() => setText(change));
+            settle();
+        },
+        overtake: async (first, next) => {
+            isHeld = true;
+            first();
+
+            const sent = events;
+            events = [];
+            await renderer.act(async () => sent.forEach(deliver));
+            next();
+            isHeld = false;
             settle();
         },
         paste: insert,

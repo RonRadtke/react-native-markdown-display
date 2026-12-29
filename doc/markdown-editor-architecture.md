@@ -107,6 +107,10 @@ commands and shortcuts are shared with plain mode unchanged.
   the text or the caret, because `2 *3 * 4` or two footnote stars look the
   same. `utils/formatEdges.ts` moves the space out of the markers when the
   caret has left them.
+- A key can arrive that was typed before the native input had the text of a
+  command: the native input then refuses that text and keeps its own. What was
+  typed is compared with the text before the command in that case, so a format
+  that was open in it stays open.
 - `MarkdownStyledTextInput` renders one memoized `Text` per line, so React only
   re-renders changed lines. A rejected edit cannot be reverted in place
   (children and `value` are mutually exclusive in React Native), so the input

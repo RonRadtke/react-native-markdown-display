@@ -66,6 +66,94 @@ describe.each([false, true])('a space at the end of bold text (parent takes text
     });
 });
 
+describe('a key that overtakes the text of JavaScript', () => {
+    test.each([
+        ['in front of the format', 1, 'aXY **b ** c', 'aXY **b**  c'],
+        ['behind the format', 9, 'a **b ** XYc', 'a **b**  XYc'],
+        ['right behind the markers', 8, 'a **b **XY c', 'a **b** XY c'],
+    ])('leaves the format open when it is typed %s', async (_, caret, typed, tidied) => {
+        const device = tapAt('a **b|** c');
+
+        device.type(' ');
+        await device.overtake(
+            () => device.select(caret),
+            () => device.type('X'),
+        );
+        device.type('Y');
+        expect(device.value()).toBe(typed);
+        device.blur();
+        expect(device.value()).toBe(tidied);
+    });
+
+    test.each([false, true])('leaves it open when a second one comes with it (React renders in between: %s)', async isSplit => {
+        const device = tapAt('a **b|** c', {isSplit});
+
+        device.type(' ');
+        await device.overtake(
+            () => device.select(1),
+            () => device.type('XY'),
+        );
+        expect(device.value()).toBe('aXY **b ** c');
+        device.blur();
+        expect(device.value()).toBe('aXY **b**  c');
+    });
+
+    test.each([
+        ['Quote', '> **two \n> words **'],
+        ['Bullet list', '- **two \n- words **'],
+        ['Numbered list', '1. **two \n2. words **'],
+    ])('is no Enter that comes after the text of %s', async (label, expected) => {
+        const device = tapAt('**two words|**');
+
+        device.type(' ');
+        await device.press(label);
+        device.select(device.value().indexOf('words'));
+        device.type('\n');
+        expect(device.value()).toBe(expected);
+    });
+
+    test('leaves it open each time that happens', async () => {
+        const device = tapAt('a **b|** c');
+
+        device.type(' ');
+
+        for (const caret of [1, 0]) {
+            await device.overtake(
+                () => device.select(caret),
+                () => device.type('X'),
+            );
+        }
+
+        expect(device.value()).toBe('XaX **b ** c');
+        device.select(4);
+        expect(device.value()).toBe('XaX **b**  c');
+    });
+
+    test('leaves the format open that a button was to take off', async () => {
+        const device = tapAt('a **b|** c');
+
+        await device.overtake(
+            () => device.press('Bold'),
+            () => device.type(' '),
+        );
+        expect(device.value()).toBe('a **b ** c');
+        device.select(1);
+        expect(device.value()).toBe('a **b**  c');
+    });
+
+    test('continues a list', async () => {
+        const device = tapAt('- a\n- **b|**');
+
+        device.type(' ');
+        await device.overtake(
+            () => device.select(3),
+            () => device.type('\n'),
+        );
+        device.select(0);
+        expect(device.value()).toBe('- a\n- \n- **b** ');
+    });
+});
+
 test('a tap in the same moment as the space keeps what was typed', () => {
     const device = tapAt('a **b|** c');
 
