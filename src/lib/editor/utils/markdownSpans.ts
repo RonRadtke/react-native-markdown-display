@@ -50,6 +50,12 @@ export interface MarkdownSpanOptions {
      * markdown-it's core inline rules. Defaults to `new MarkdownIt()`.
      */
     markdownit?: MarkdownIt | undefined;
+    /**
+     * Offset of closing markers that count although a space stands before them,
+     * as in `**bold |**` while the user is typing: the source reads as with a
+     * letter in front of them. Without it the source reads as it is rendered.
+     */
+    openFormat?: number | undefined;
     /** Recognise `++underline++` like the opt-in underline plugin. Defaults to false, like `createMarkdownIt()`. */
     underline?: boolean | undefined;
 }
@@ -1805,6 +1811,36 @@ const buildInternalModel = (source: string, options: MarkdownSpanOptions): Inter
     return remember(modelCache, modelKey, {blocks, containers, model: {lines, source}, prefixes}, MODEL_CACHE_LIMIT);
 };
 
+/** A source with an open format as it reads with a letter in front of the closing markers; null for one without. */
+const insertLetter = (source: string, {openFormat, ...options}: MarkdownSpanOptions): {letter: number; options: MarkdownSpanOptions; source: string} | null => {
+    if (openFormat === undefined || openFormat <= 0 || openFormat > source.length) {
+        return null;
+    }
+
+    return {letter: openFormat, options, source: `${source.slice(0, openFormat)}x${source.slice(openFormat)}`};
+};
+
+/** Spans of a source with a letter in it, in offsets of the source without the letter. */
+const spansWithoutLetter = (spans: readonly MarkdownSpan[], letter: number): MarkdownSpan[] => {
+    const move = (offset: number): number => (offset > letter ? offset - 1 : offset);
+
+    return spans.map(span => ({...span, contentEnd: move(span.contentEnd), contentStart: move(span.contentStart), end: move(span.end), start: move(span.start)}));
+};
+
+const lineWithoutLetter = (line: MarkdownEditorLine, letter: number): MarkdownEditorLine => {
+    const cut = (text: string, at: number): string => (at >= 0 && at < text.length ? text.slice(0, at) + text.slice(at + 1) : text);
+    let start = 0;
+    const runs = line.parsed.runs.map(({styleKey, text}) => {
+        const run = {styleKey, text: cut(text, letter - start)};
+
+        start += text.length;
+
+        return run;
+    });
+
+    return {...line, key: `${line.key}:${letter}`, parsed: {runs, spans: spansWithoutLetter(line.parsed.spans, letter)}, text: cut(line.text, letter)};
+};
+
 /**
  * Parse markdown source into editor lines with styled runs. markdown-it's own
  * block parser decides the structure; each leaf block (paragraph, heading,
@@ -1812,7 +1848,19 @@ const buildInternalModel = (source: string, options: MarkdownSpanOptions): Inter
  * container prefixes, so a keystroke only re-parses the block it touched.
  * Whole models are cached by source so every consumer of a value shares one.
  */
-export const buildMarkdownEditorModel = (source: string, options: MarkdownSpanOptions = {}): MarkdownEditorModel => buildInternalModel(source, options).model;
+export const buildMarkdownEditorModel = (source: string, options: MarkdownSpanOptions = {}): MarkdownEditorModel => {
+    const open = insertLetter(source, options);
+
+    if (!open) {
+        return buildInternalModel(source, options).model;
+    }
+
+    const {lines} = buildInternalModel(open.source, open.options).model;
+    const opened = lastStartAt(lines.length, index => lines[index]!.start, open.letter);
+    const restore = (line: MarkdownEditorLine, index: number): MarkdownEditorLine => (index === opened ? lineWithoutLetter(line, open.letter - line.start) : {...line, start: line.start - 1});
+
+    return {lines: lines.map((line, index) => (index < opened ? line : restore(line, index))), source};
+};
 
 /** Last of `count` ascending starts that is not after `offset`, or 0. */
 const lastStartAt = (count: number, startOf: (index: number) => number, offset: number): number => {
@@ -1861,6 +1909,12 @@ const contentEndLine = (lines: readonly MarkdownEditorLine[], from: number, to: 
  * reported as one span each, plus a `quote-marker` for every `>`.
  */
 export const buildMarkdownSpans = (source: string, options: MarkdownSpanOptions = {}): MarkdownSpan[] => {
+    const open = insertLetter(source, options);
+
+    if (open) {
+        return spansWithoutLetter(buildMarkdownSpans(open.source, open.options), open.letter);
+    }
+
     const {blocks, containers, model, prefixes} = buildInternalModel(source, options);
     const {lines} = model;
     const spans: MarkdownSpan[] = [];
@@ -1920,8 +1974,30 @@ export const buildMarkdownSpans = (source: string, options: MarkdownSpanOptions 
     return spans;
 };
 
+/** The spans that touch the line of an offset, clipped to it, without lists and quotes. For a source that was read before, this costs nothing. */
+export const buildLineSpans = (source: string, offset: number, options: MarkdownSpanOptions = {}): MarkdownSpan[] => {
+    const open = insertLetter(source, options);
+
+    if (open) {
+        return spansWithoutLetter(buildLineSpans(open.source, offset > open.letter ? offset + 1 : offset, open.options), open.letter);
+    }
+
+    const {lines} = buildInternalModel(source, options).model;
+    const {parsed, start} = lines[lastStartAt(lines.length, index => lines[index]!.start, offset)]!;
+
+    return parsed.spans.map(span => ({...span, contentEnd: start + span.contentEnd, contentStart: start + span.contentStart, end: start + span.end, start: start + span.start}));
+};
+
 /** The ranges of a source that markdown-it reads as inline markdown, in order: each paragraph, heading and table cell without its block markers. */
 export const buildInlineRanges = (source: string, options: MarkdownSpanOptions = {}): Interval[] => {
+    const open = insertLetter(source, options);
+
+    if (open) {
+        const move = (offset: number): number => (offset > open.letter ? offset - 1 : offset);
+
+        return buildInlineRanges(open.source, open.options).map(({end, start}) => ({end: move(end), start: move(start)}));
+    }
+
     const {blocks, model} = buildInternalModel(source, options);
 
     return blocks.flatMap(block => block.result.texts.map(({end, start}) => ({end: toAbsolute(model.lines, block, end), start: toAbsolute(model.lines, block, start)})));

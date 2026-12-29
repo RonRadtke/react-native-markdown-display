@@ -24,6 +24,8 @@ export type MarkdownInputInstance = ComponentPropsWithRef<typeof TextInput>['ref
 export interface MarkdownManagedTextInputProps extends Omit<TextInputProps, 'onChangeText' | 'onSelectionChange' | 'selection' | 'value'> {
     onChangeText: (value: string) => void;
     onSelectionChange?: (event: MarkdownSelectionChangeEvent) => void;
+    /** The format to show although it ends with a space while the user types it: `MarkdownSpanOptions.openFormat`. */
+    openFormat?: number | undefined;
     selection: MarkdownSelection;
     value: string;
 }
@@ -121,6 +123,8 @@ export interface MarkdownTextInputProps extends Omit<TextInputProps, 'onChangeTe
     onCommand?: (payload: MarkdownTextInputCommandPayload, result: MarkdownCommandResult) => void;
     onSelectionChange?: (event: MarkdownSelectionChangeEvent) => void;
     resolveCommandPayload?: MarkdownCommandPayloadResolver;
+    /** The format to keep open while the user types a space at its end (`MarkdownSpanOptions.openFormat`), null for none. By default the input finds it itself. */
+    openFormat?: number | null | undefined;
     selection?: MarkdownSelection;
     toolbarItems?: readonly MarkdownToolbarItem[];
     value: string;

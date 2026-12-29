@@ -1,4 +1,4 @@
-import React, {useContext, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import React, {useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
 
 import EditorToolbar from '../EditorToolbar';
@@ -10,14 +10,16 @@ import MarkdownIslandInput from '../MarkdownIslandInput';
 import MarkdownStyledTextInput, {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
 import MarkdownTextInput from '../MarkdownTextInput';
 import styles from './style';
+import {closeFormat} from '../utils/formatEdges';
 import {buildMarkdownEditorModel, getActiveCommandsAt} from '../utils/markdownSpans';
 import {applyMarkdownShortcut} from '../utils/shortcuts';
 import {useCaret} from '../utils/useCaret';
 import {useCommittedValue} from '../utils/useCommittedValue';
 import {useForwardedInputRef} from '../utils/useForwardedInputRef';
+import {useOpenFormat} from '../utils/useOpenFormat';
 import {refocus} from '../utils/useRefocus';
 
-import type {MarkdownCommand, MarkdownCommandResult, MarkdownEditorMode, MarkdownEditorProps, MarkdownInputInstance, MarkdownRefComponent, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextOptions, MarkdownToolbarAction} from '../types';
+import type {MarkdownCommand, MarkdownCommandResult, MarkdownEditorMode, MarkdownEditorProps, MarkdownInputInstance, MarkdownRefComponent, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownStyledTextOptions, MarkdownTextInputCommandPayload, MarkdownToolbarAction} from '../types';
 
 const MODE_LABELS: Record<MarkdownEditorMode, string> = {plaintext: 'Plain text', wysiwyg: 'Rich text'};
 
@@ -40,12 +42,15 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
     const inputRef = useRef<MarkdownInputInstance | null>(null);
     const setInputRef = useForwardedInputRef(ref, inputRef);
     const isFocusedRef = useRef(false);
+    const [isBlurred, setIsBlurred] = useState(false);
+    const [openPrompts, setOpenPrompts] = useState(0);
     const disabled = textInputProps.editable === false || textInputProps.readOnly === true;
-    const latest = useCommittedValue({disabled, onChangeText, resolveCommandPayload, selection, value});
     const outerStyleOptions = useContext(MarkdownStyledTextContext);
     const styleOptions = useMemo<MarkdownStyledTextOptions>(() => ({colorScheme: colorScheme ?? outerStyleOptions.colorScheme, formatStyles: formatStyles ?? outerStyleOptions.formatStyles, markdownit: markdownit ?? outerStyleOptions.markdownit, underline: underline ?? outerStyleOptions.underline}), [colorScheme, formatStyles, markdownit, outerStyleOptions, underline]);
+    const {findOrigin, isPending, openFormat, trackCaret, trackText} = useOpenFormat(value, styleOptions);
+    const latest = useCommittedValue({disabled, onChangeText, openFormat, resolveCommandPayload, selection, value});
     const activeCommands = useMemo(() => {
-        const options = {markdownit: styleOptions.markdownit, underline: styleOptions.underline};
+        const options = {markdownit: styleOptions.markdownit, openFormat, underline: styleOptions.underline};
         const active = getActiveCommandsAt(buildMarkdownEditorModel(value, options), selection.start);
 
         if (selection.start === selection.end) {
@@ -54,7 +59,7 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
 
         // A button is highlighted for a selection only when it takes the format off all of it.
         return new Set([...[...active].filter(command => !isInlineCommand(command)), ...getInlineFormats(value, selection, options)]);
-    }, [selection, styleOptions.markdownit, styleOptions.underline, value]);
+    }, [openFormat, selection, styleOptions.markdownit, styleOptions.underline, value]);
 
     // Each mode and input component has its own native input: keep the keyboard open when they change while typing.
     useLayoutEffect(() => {
@@ -76,29 +81,73 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
     };
 
     const handleChangeText = (nextValue: string): void => {
-        const shortcut = enableShortcuts ? applyMarkdownShortcut({nextValue, previousSelection: selection, previousValue: value}) : null;
+        const shortcut = enableShortcuts ? applyMarkdownShortcut({caretOrigin: findOrigin(selection), nextValue, previousSelection: selection, previousValue: value}, {...styleOptions, openFormat}) : null;
 
         if (shortcut) {
             const rawCaret = selection.start + 1;
 
             moveCaret(shortcut, {selection, value}, {start: rawCaret, end: rawCaret});
+            trackText(shortcut, {openFormat, selection, value});
             onChangeText(shortcut.value);
             return;
         }
 
         settleCaret();
+        trackText(nextValue, {openFormat, selection, value});
         onChangeText(nextValue);
     };
 
-    const handleSelectionChange = (event: MarkdownSelectionChangeEvent): void => {
-        if (acceptCaret(event.nativeEvent.selection)) {
-            onSelectionChange?.(event);
+    const commit = (result: MarkdownCommandResult, before: {onChangeText: (value: string) => void; openFormat: number | undefined; selection: MarkdownSelection; value: string}): void => {
+        moveCaret(result, {selection: before.selection, value: before.value});
+        trackText(result, before);
+        before.onChangeText(result.value);
+    };
+
+    /** The user has left a format with a space at its end: rich mode moves the space behind the markers, which only count without it. */
+    const closeOpenFormat = (next: MarkdownSelection): void => {
+        const closed = mode === 'wysiwyg' && !disabled && openFormat !== undefined && !isPending() ? closeFormat(value, next, openFormat, styleOptions) : null;
+
+        if (closed) {
+            commit(closed, {onChangeText, openFormat, selection: next, value});
         }
     };
 
-    const commit = (result: MarkdownCommandResult, before: {onChangeText: (value: string) => void; selection: MarkdownSelection; value: string}): void => {
-        moveCaret(result, {selection: before.selection, value: before.value});
-        before.onChangeText(result.value);
+    // The prompt of a command takes the focus only for a while: its text goes into the format. A blur during one, together with typed text or in plain mode closes the format here.
+    const isLeft = isBlurred && openPrompts === 0;
+
+    useEffect(() => {
+        if (isLeft) {
+            closeOpenFormat(selection);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- closes with the values of this render, once for each open format
+    }, [isLeft, mode, openFormat]);
+
+    const handleSelectionChange = (event: MarkdownSelectionChangeEvent): void => {
+        const next = event.nativeEvent.selection;
+
+        if (!acceptCaret(next)) {
+            return;
+        }
+
+        onSelectionChange?.(event);
+
+        if (trackCaret(next)) {
+            closeOpenFormat(next);
+        }
+    };
+
+    const prompt = async (command: MarkdownCommand, resolve: MarkdownEditorProps['resolveCommandPayload']): Promise<MarkdownTextInputCommandPayload | null | undefined> => {
+        if (!resolve) {
+            return undefined;
+        }
+
+        setOpenPrompts(count => count + 1);
+
+        try {
+            return await resolve(command);
+        } finally {
+            setOpenPrompts(count => count - 1);
+        }
     };
 
     const applyCommand = async (command: MarkdownCommand): Promise<void> => {
@@ -108,14 +157,14 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
             return;
         }
 
-        const resolvedPayload = await initial.resolveCommandPayload?.(command);
+        const resolvedPayload = await prompt(command, initial.resolveCommandPayload);
         const current = latest.current;
 
         if (resolvedPayload === null || !current || current.disabled) {
             return;
         }
 
-        commit(executeCommand(current.value, current.selection, resolvedPayload ?? {command}, styleOptions), current);
+        commit(executeCommand(current.value, current.selection, resolvedPayload ?? {command}, {...styleOptions, openFormat: current.openFormat}), current);
     };
 
     const applyAction = (action: MarkdownToolbarAction): void => {
@@ -152,15 +201,23 @@ const MarkdownEditor: MarkdownRefComponent<MarkdownEditorProps> = React.forwardR
                     enableShortcuts={false}
                     onBlur={event => {
                         isFocusedRef.current = false;
+                        setIsBlurred(true);
+
+                        if (openPrompts === 0) {
+                            closeOpenFormat(selection);
+                        }
+
                         onBlur?.(event);
                     }}
                     onChangeText={handleChangeText}
                     onFocus={event => {
                         isFocusedRef.current = true;
+                        setIsBlurred(false);
                         setHadFocus(true);
                         onFocus?.(event);
                     }}
                     onSelectionChange={handleSelectionChange}
+                    openFormat={openFormat ?? null}
                     ref={setInputRef}
                     selection={selection}
                     style={[styles.surface, styleOptions.colorScheme === 'dark' ? styles.surfaceDark : null, editorStyle, textStyle]}

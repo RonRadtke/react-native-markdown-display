@@ -471,6 +471,8 @@ When `enableShortcuts` is `true`:
 - nested items and lists inside quotes continue at the same level, task items continue with an open box
 - pressing Enter in the middle of an item splits it into two items
 - pressing Enter on an empty blockquote/list marker exits that marker
+- pressing Enter at the end of bold or other formatted text goes behind its markers, and at its start in front of them, because a format cannot span two items: `- **one|**` becomes `- **one**` and a new item; pressed over the unused placeholder of a format button, it takes the placeholder away
+- a space typed over the placeholder a format button has just inserted goes in front of the markers, because `Hello** world**` is not bold: Bold behind `Hello` and then ` world` give `Hello **world**`
 - Enter is left alone inside fenced code blocks and after a rule such as `* * *`; in a code block inside a quote the `> ` continues
 
 These are plain markdown text transforms, not rich-text behaviors.
@@ -492,6 +494,8 @@ The package root also exports pure formatting helpers:
 These are useful if you want to build your own toolbar or command UI.
 
 `executeCommand(value, selection, payload, options?)` is what the buttons of `MarkdownTextInput`, `MarkdownComposer` and `MarkdownEditor` run. For an inline format it reads the structure of the text, as described in [Format buttons](#format-buttons); `options` takes the `markdownit` instance and the `underline` switch of the renderer. `applyInlineFormat` only writes or removes the markers directly around the selection.
+
+`applyMarkdownShortcut({previousValue, previousSelection, nextValue, caretOrigin}, options?)` returns the text and selection after a shortcut, or `null` when the typed text stays as it is. `caretOrigin` says what has put the caret there: `'placeholder'` for the selected placeholder a format button has just inserted, `'typing'`, or `'user'`. Without it only lists and quotes are continued.
 
 ### Format buttons
 
@@ -521,8 +525,9 @@ Editor-specific props:
 | `value` | required | Markdown string |
 | `onChangeText` | required | Called with the updated markdown |
 | `toolbarItems` | built-in bold/italic/inline-code items | Toolbar items for this input |
-| `selection` | internal selection state | Controlled selection. After an Enter shortcut the new caret is not reported, so use `enableShortcuts={false}` with it |
-| `enableShortcuts` | `true` | Enables Enter-based markdown shortcuts |
+| `selection` | internal selection state | Controlled selection. The new caret of a shortcut is not reported, so only lists and quotes are continued; use `enableShortcuts={false}` to turn that off, too |
+| `openFormat` | kept by the input | Offset of the closing markers of a format that ends with a typed space (`MarkdownSpanOptions.openFormat`), for a parent that keeps it itself; `null` for none |
+| `enableShortcuts` | `true` | Enables the markdown shortcuts for Enter and the space bar |
 | `resolveCommandPayload` | `undefined` | Async or sync payload resolver used before applying a command |
 | `onCommand` | `undefined` | Receives the payload plus the resulting markdown/selection |
 | `inputComponent` | native `TextInput` | Custom ref-forwarding input wrapper |
@@ -598,7 +603,7 @@ export function Composer() {
 | `showModeToggle` | `true` | Renders the plain/rich toggle |
 | `onSelectionChange` | `undefined` | Called with every caret move or selection the native input reports |
 | `toolbarItems` | expanded toolbar | Toolbar items for both modes; buttons of active formats are highlighted and take the format off again ([Format buttons](#format-buttons)) |
-| `enableShortcuts` | `true` | Enter continues lists and quotes and exits an empty item |
+| `enableShortcuts` | `true` | Enter continues lists and quotes and exits an empty item ([Shortcuts](#shortcuts)) |
 | `colorScheme` | `'light'` | Default palette of the rich styling: `'light'` or `'dark'` |
 | `formatStyles` | built-in | `TextStyle` overrides per style key, e.g. `{syntax: {color: '#999'}, heading1: {fontSize: 30}}` |
 | `underline` | `false` | Style `++text++` as underline; enable it when the renderer uses `createMarkdownIt({underline: true})` |
@@ -612,6 +617,8 @@ Style keys: `heading1` … `heading6`, `blockquote`, `code-block`, `table`, `tab
 What rich mode guarantees:
 
 - The text in the input is always exactly `value`. Typing, pasting, autocorrect and IME composition change it like any `TextInput`; identifiers such as `my_var`, expressions such as `2 * 3 * 4`, paths, URLs and code are never rewritten.
+- A format stays while a space is typed at its end. Markdown does not count `**bold **` as bold, because of the space before the markers. The input still shows it bold, and when the caret leaves the format or the input loses the focus, rich mode moves the space behind the markers (`**bold** `). Apart from the shortcuts this is the only change it makes to typed text, and only for a format that counted before the space was typed. An app that reads `value` before that gets `**bold **`. One format is kept this way at a time.
+- Markers that can be plain text are left where they are, by this and by Enter: single stars (`*`), which the Italic button writes only where `_` would not count, such as beside a letter, and markers of a footnote (`5 %**, 7 %**`), a calculation (`(a+b)**2 = a**2`), a file pattern (`src/**, lib/**`) or a form line (`____`). The input tells them by the characters around them: a format starts behind a space, an opening bracket, a quote, a dash, a colon, an emoji or a letter, and does not end inside a word when it starts inside one. Other formats lose their look while a space stands at their end.
 - Toolbar commands and Enter shortcuts behave the same in both modes. The selection is kept when switching modes, and so is the focus.
 - The styling follows the renderer. Block structure (quotes, nested lists, fences, tables, headings, reference definitions, plugin containers) comes from markdown-it's own block parser. Inline content is parsed per block, across soft line breaks, by a port of markdown-it's inline rules: emphasis flanking and the rule of three, code spans, escapes, entities, links, images and reference links with markdown-it's destination rules, and autolinks. Styling never affects the value.
 
@@ -658,6 +665,7 @@ Limitations of grid editing:
 - React Native's multiline `TextInput` offers no reliable Backspace event at caret 0 on iOS (from reading its sources; not checked on a device), so there is no Backspace or arrow-key move from prose into a table. Moving between prose and grids uses visible controls: tap a cell or a prose input, Tab after the last cell, "Edit as markdown".
 - On Android the Tab key of a hardware keyboard leaves the cell instead of moving to the next one: the system moves the focus itself (seen on an emulator).
 - Tables inside blockquotes and lists stay styled source.
+- A format in a cell loses its look while a space stands at its end; the space still goes behind the markers when the caret leaves the format.
 - The quote button in an empty input directly beside a table quotes the table, which then becomes styled source; pressing it again brings the table back.
 - Text the parent has not taken over after a tenth of a second counts as refused. When that leaves the caret behind the end of its input, it goes to that end; inside the text it stays where the refused text would have put it.
 - Without outer pipes, the edge of a table is also the edge of its first or last cell: a format button in the empty input directly above or below such a grid writes into that cell. Typing a character first avoids it. The table button and edits in a grid write outer pipes.
@@ -668,7 +676,7 @@ Limitations of grid editing:
 
 ### Spans for custom surfaces
 
-`buildMarkdownSpans(source, options)` returns the recognised structure as spans: `{type, start, contentStart, contentEnd, end, level?, ordered?, replacement?}` in UTF-16 offsets of the source. `[start, contentStart)` and `[contentEnd, end)` are markers and `[contentStart, contentEnd)` is the formatted content. Multi-line structures (emphasis across a soft break, code blocks, tables, setext headings, list items, blockquotes) are one span each; every `>` is a `quote-marker`; an `entity` span carries the rendered text in `replacement`; `table-extra-cell` marks cells the renderer drops. This is the contract for any other surface that draws markdown source, for example a native editor that hides the markers. `buildMarkdownEditorModel` gives the same information per line with ready-made styled runs, and `getActiveCommandsAt` the toolbar state at an offset.
+`buildMarkdownSpans(source, options)` returns the recognised structure as spans: `{type, start, contentStart, contentEnd, end, level?, ordered?, replacement?}` in UTF-16 offsets of the source. `[start, contentStart)` and `[contentEnd, end)` are markers and `[contentStart, contentEnd)` is the formatted content. Multi-line structures (emphasis across a soft break, code blocks, tables, setext headings, list items, blockquotes) are one span each; every `>` is a `quote-marker`; an `entity` span carries the rendered text in `replacement`; `table-extra-cell` marks cells the renderer drops. This is the contract for any other surface that draws markdown source, for example a native editor that hides the markers. `options.openFormat` is the offset of closing markers that count although a space stands before them (`**bold |**`); an `inputComponent` or `richInputComponent` gets it as the prop `openFormat` while the user types there. Without it the spans are those of the renderer. `buildMarkdownEditorModel` gives the same information per line with ready-made styled runs, and `getActiveCommandsAt` the toolbar state at an offset.
 
 ### Known limitations
 

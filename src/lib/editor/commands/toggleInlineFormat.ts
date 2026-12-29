@@ -490,7 +490,8 @@ const changeTargets = (value: string, reading: Reading, targets: readonly Target
             return null;
         }
 
-        const wrong = findWrong(value, result, reading, read(result, options), targets, changes, edits, format);
+        const openFormat = options.openFormat === undefined ? undefined : move(edits, options.openFormat, false);
+        const wrong = findWrong(value, result, reading, read(result, {...options, openFormat}), targets, changes, edits, format);
 
         if (wrong.length === 0) {
             return {changes, edits, value: result};

@@ -6,6 +6,7 @@ import {darkPalette, lightPalette} from '../MarkdownStyledTextInput/style';
 import styles from './style';
 import {buildMarkdownEditorModel, type MarkdownEditorLine, type MarkdownSpanOptions, type MarkdownStyledRun, type MarkdownStyleKey} from '../utils/markdownSpans';
 import {addTableColumn, addTableRow, fillTableCells, findTables, LINE_BREAK_RE, type MarkdownTable, type MarkdownTableAlignment, type MarkdownTableCell, type MarkdownTableEdit, removeTableColumn, removeTableRow, setTableAlignment, setTableCell, splitTableTsv, toTableCellMarkdown} from '../utils/tableModel';
+import {textChange} from '../utils/textChange';
 import {toSelectionEvent} from '../utils/useRefocus';
 
 import type MarkdownIt from 'markdown-it';
@@ -61,23 +62,6 @@ const ALIGNMENT_LABELS: Record<string, string> = {center: 'center', left: 'left'
 
 const cellAt = (table: MarkdownTable, row: number, column: number): MarkdownTableCell | undefined => table.rows[row]?.cells[column];
 
-/** What a change replaced: `removed` characters of the previous text at `start` became `inserted` (the common start and end are cut off). */
-export const textChange = (previous: string, next: string): {inserted: string; removed: number; start: number} => {
-    const shorter = Math.min(previous.length, next.length);
-    let start = 0;
-    let end = 0;
-
-    while (start < shorter && previous[start] === next[start]) {
-        start += 1;
-    }
-
-    while (end < shorter - start && previous[previous.length - 1 - end] === next[next.length - 1 - end]) {
-        end += 1;
-    }
-
-    return {inserted: next.slice(start, next.length - end), removed: previous.length - start - end, start};
-};
-
 /** Source offset of a caret in the cell input: leading whitespace and the escapes of typed pipes map onto the cell's markdown. */
 const sourceOffset = (table: MarkdownTable, row: number, column: number, text: string, caret: number): number => {
     const cell = cellAt(table, row, column);
@@ -111,6 +95,14 @@ const textOffset = (cell: MarkdownTableCell, text: string, offset: number): numb
     }
 
     return caret;
+};
+
+/** The space the user typed at the end of a cell or of the format there. The source has it no more once a change moved or removed only markers: at the end of a cell it is padding. */
+const keptSpace = (text: string, source: string): string => {
+    const withoutMarkers = (markdown: string): string => markdown.replace(/[*_~+`]+/g, '');
+    const typed = withoutMarkers(text);
+
+    return toTableCellMarkdown(typed) === withoutMarkers(source).trim() ? typed.slice(typed.trimEnd().length) : '';
 };
 
 /** Where Android moves the selection of a cell input whose text is replaced: to the same part of the text (see `SpannableStringBuilder.replace`), a caret also to the same distance to the end. */
@@ -530,10 +522,11 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
     } else if (active && table && toTableCellMarkdown(active.text) !== (cellAt(table, active.row, active.column)?.markdown ?? '')) {
         const source = cellAt(table, active.row, active.column)?.markdown ?? '';
         const typed = active.typed && toTableCellMarkdown(active.typed.text) === source ? active.typed : null;
-        const echoes = typed ? [] : movedSelections(active, source);
+        const text = typed?.text ?? source + keptSpace(active.text, source);
+        const echoes = typed ? [] : movedSelections(active, text);
 
         // A parent that commits the typed text later: the input gets it back with its caret.
-        setActive({...active, echoes, ...(typed?.selection ? {isReported: false, selection: typed.selection} : null), text: typed?.text ?? source});
+        setActive({...active, echoes, ...(typed?.selection ? {isReported: false, selection: typed.selection} : null), text});
     } else if (active?.live && !editable) {
         // Locking the grid closes its live cell; still live when it is unlocked, the cell would mount an input that takes the focus.
         setActive({...active, live: false});
@@ -573,11 +566,17 @@ const MarkdownTableEditor = function MarkdownTableEditor(props: MarkdownTableEdi
         const source = cellAt(table, cell.row, cell.column);
         const own = cell.selection ?? undefined;
 
-        if (!selection || !source || selection.start < source.start || selection.end > source.end || isSameSelection(selection, cell.reported)) {
+        // The space at the end of the cell's own text is padding in the source.
+        const padding = cell.text.length - cell.text.trimEnd().length;
+
+        if (!selection || !source || selection.start < source.start || selection.end > source.end + padding || isSameSelection(selection, cell.reported)) {
             return own;
         }
 
-        return {end: textOffset(source, cell.text, selection.end), start: textOffset(source, cell.text, selection.start)};
+        // A caret behind the padding is reported at the end of the source.
+        const toText = (offset: number): number => (offset === source.end && own?.end === cell.text.length ? own.end : textOffset(source, cell.text, offset));
+
+        return {end: toText(selection.end), start: toText(selection.start)};
     };
 
     return <GridView active={active} cellInputProps={island?.cellInputProps} dark={dark} editable={editable} handlers={handlers} inputRef={inputRef} lines={lines} liveSelection={active?.live ? cellSelection(active) : undefined} overrides={overrides} rowKeys={table.rows.map(row => lines.get(row.start)?.key ?? '').join(' ')} showEditAsMarkdown={onEditAsMarkdown !== undefined} source={value.slice(table.start, table.end)} style={style} table={table} textStyle={textStyle} />;

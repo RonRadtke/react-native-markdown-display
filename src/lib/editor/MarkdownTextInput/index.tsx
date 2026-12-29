@@ -10,9 +10,10 @@ import {applyMarkdownShortcut} from '../utils/shortcuts';
 import {useCaret} from '../utils/useCaret';
 import {useCommittedValue} from '../utils/useCommittedValue';
 import {useForwardedInputRef} from '../utils/useForwardedInputRef';
+import {useOpenFormat} from '../utils/useOpenFormat';
 import {useRefocusedCaret} from '../utils/useRefocus';
 
-import type {MarkdownCommand, MarkdownInputInstance, MarkdownManagedTextInputProps, MarkdownRefComponent, MarkdownSelectionChangeEvent, MarkdownTextInputProps, MarkdownToolbarButtonItem, MarkdownToolbarCommandItem, MarkdownToolbarItem, MarkdownToolbarMenuItem} from '../types';
+import type {MarkdownCommand, MarkdownCommandResult, MarkdownInputInstance, MarkdownManagedTextInputProps, MarkdownRefComponent, MarkdownSelection, MarkdownSelectionChangeEvent, MarkdownTextInputProps, MarkdownToolbarButtonItem, MarkdownToolbarCommandItem, MarkdownToolbarItem, MarkdownToolbarMenuItem} from '../types';
 
 const DEFAULT_TOOLBAR_ACCESSIBILITY_LABELS: Record<MarkdownCommand, string> = {bold: 'Bold', italic: 'Italic', underline: 'Underline', strikethrough: 'Strikethrough', 'inline-code': 'Inline code', 'heading-one': 'Heading one', 'heading-two': 'Heading two', 'heading-three': 'Heading three', blockquote: 'Block quote', 'bullet-list': 'Bullet list', 'ordered-list': 'Ordered list', 'code-block': 'Code block', link: 'Insert link', table: 'Insert table'};
 
@@ -42,7 +43,7 @@ const getToolbarButtonKey = (item: MarkdownToolbarButtonItem, index: number): st
 
 const renderToolbarLabel = (label: MarkdownToolbarItem['label']): React.ReactNode => (typeof label === 'string' || typeof label === 'number' ? <Text style={styles.toolbarButtonText}>{label}</Text> : <View style={styles.toolbarButtonContent}>{label}</View>);
 
-const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.forwardRef<MarkdownInputInstance, MarkdownTextInputProps>(function MarkdownTextInput({onChangeText, onCommand, onSelectionChange, inputComponent: InputComponent, selection, style, toolbarItems = DEFAULT_TEXT_INPUT_TOOLBAR_ITEMS, compactMaxHeight, enableShortcuts = true, multiline = true, numberOfLines, resolveCommandPayload, value, ...textInputProps}, ref) {
+const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.forwardRef<MarkdownInputInstance, MarkdownTextInputProps>(function MarkdownTextInput({onChangeText, onCommand, onSelectionChange, inputComponent: InputComponent, openFormat: controlledOpenFormat, selection, style, toolbarItems = DEFAULT_TEXT_INPUT_TOOLBAR_ITEMS, compactMaxHeight, enableShortcuts = true, multiline = true, numberOfLines, resolveCommandPayload, value, ...textInputProps}, ref) {
     const [contentHeight, setContentHeight] = useState<number | null>(null);
     const [openMenuIndex, setOpenMenuIndex] = useState<number | null>(null);
 
@@ -55,12 +56,22 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
     const {isRefocusing, restoreCaret} = useRefocusedCaret(inputRef, {...textInputProps, selection: normalizedSelection});
     const disabled = textInputProps.editable === false || textInputProps.readOnly === true;
     const spanOptions = useContext(MarkdownStyledTextContext);
-    const latest = useCommittedValue({disabled, normalizedSelection, onChangeText, onCommand, resolveCommandPayload, spanOptions, value});
+    const {findOrigin, openFormat, trackCaret, trackText} = useOpenFormat(value, spanOptions, controlledOpenFormat);
+    const latest = useCommittedValue({disabled, normalizedSelection, onChangeText, onCommand, openFormat, resolveCommandPayload, spanOptions, value});
 
     const handleSelectionChange = (event: MarkdownSelectionChangeEvent): void => {
-        if (!isRefocusing() && acceptCaret(event.nativeEvent.selection)) {
+        const next = event.nativeEvent.selection;
+
+        if (!isRefocusing() && acceptCaret(next)) {
             onSelectionChange?.(event);
+            trackCaret(next);
         }
+    };
+
+    const commit = (result: MarkdownCommandResult, before: {normalizedSelection: MarkdownSelection; onChangeText: (value: string) => void; openFormat: number | undefined; value: string}): void => {
+        moveCaret(result, {selection: before.normalizedSelection, value: before.value});
+        trackText(result, {openFormat: before.openFormat, selection: before.normalizedSelection, value: before.value});
+        before.onChangeText(result.value);
     };
 
     const handleCommandPress = async (command: MarkdownCommand): Promise<void> => {
@@ -81,10 +92,9 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
         }
 
         const payload = resolvedPayload ?? {command};
-        const result = executeCommand(current.value, current.normalizedSelection, payload, current.spanOptions);
+        const result = executeCommand(current.value, current.normalizedSelection, payload, {...current.spanOptions, openFormat: current.openFormat});
 
-        moveCaret(result, {selection: current.normalizedSelection, value: current.value});
-        current.onChangeText(result.value);
+        commit(result, current);
         current.onCommand?.(payload, result);
     };
 
@@ -102,10 +112,7 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
 
         setOpenMenuIndex(null);
 
-        const result = applyToolbarAction(current.value, current.normalizedSelection, item.action);
-
-        moveCaret(result, {selection: current.normalizedSelection, value: current.value});
-        current.onChangeText(result.value);
+        commit(applyToolbarAction(current.value, current.normalizedSelection, item.action), current);
     };
 
     const handleFocus: TextInputProps['onFocus'] = event => {
@@ -122,18 +129,21 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
 
     const handleChangeText = (nextValue: string): void => {
         if (enableShortcuts) {
-            const shortcutResult = applyMarkdownShortcut({nextValue, previousSelection: normalizedSelection, previousValue: value});
+            // A parent that controls the selection puts the caret where the plain character leaves it.
+            const shortcutResult = applyMarkdownShortcut({caretOrigin: selection ? undefined : findOrigin(normalizedSelection), nextValue, previousSelection: normalizedSelection, previousValue: value}, {...spanOptions, openFormat});
 
             if (shortcutResult) {
                 const rawCaret = normalizedSelection.start + 1;
 
                 moveCaret(shortcutResult, {selection: normalizedSelection, value}, {start: rawCaret, end: rawCaret});
+                trackText(shortcutResult, {openFormat, selection: normalizedSelection, value});
                 onChangeText(shortcutResult.value);
                 return;
             }
         }
 
         settleCaret();
+        trackText(nextValue, {openFormat, selection: normalizedSelection, value});
         onChangeText(nextValue);
     };
 
@@ -191,7 +201,7 @@ const MarkdownTextInput: MarkdownRefComponent<MarkdownTextInputProps> = React.fo
                     })}
                 </View>
             ) : null}
-            {InputComponent ? <InputComponent {...inputProps} ref={forwardedRef} /> : <TextInput {...inputProps} ref={forwardedRef} />}
+            {InputComponent ? <InputComponent {...inputProps} openFormat={openFormat} ref={forwardedRef} /> : <TextInput {...inputProps} ref={forwardedRef} />}
         </View>
     );
 });

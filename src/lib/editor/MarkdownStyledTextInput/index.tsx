@@ -118,13 +118,13 @@ interface SurfaceState {
  * does not allow children together with `value`), a rejected edit cannot be
  * reverted in place: the input is recreated with the previous text instead.
  */
-const MarkdownStyledTextInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = React.forwardRef<MarkdownInputInstance, MarkdownStyledTextInputProps>(function MarkdownStyledTextInput({colorScheme, formatStyles, markdownit, onChangeText, onFocus, onSelectionChange, style, underline, value, ...textInputProps}, ref) {
+const MarkdownStyledTextInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = React.forwardRef<MarkdownInputInstance, MarkdownStyledTextInputProps>(function MarkdownStyledTextInput({colorScheme, formatStyles, markdownit, onChangeText, onFocus, onSelectionChange, openFormat, style, underline, value, ...textInputProps}, ref) {
     const context = useContext(MarkdownStyledTextContext);
     const scheme = colorScheme ?? context.colorScheme ?? 'light';
     const overrides = formatStyles ?? context.formatStyles;
     const recognizeUnderline = underline ?? context.underline ?? false;
     const parser = markdownit ?? context.markdownit;
-    const model = useMemo(() => buildMarkdownEditorModel(value, {markdownit: parser, underline: recognizeUnderline}), [parser, recognizeUnderline, value]);
+    const model = useMemo(() => buildMarkdownEditorModel(value, {markdownit: parser, openFormat, underline: recognizeUnderline}), [openFormat, parser, recognizeUnderline, value]);
     const [keyed, setKeyed] = useState(() => keepLineKeys(null, model));
     const nextKeyed = keepLineKeys(keyed, model);
     const resolve = useMemo(() => createStyleResolver(scheme, overrides), [overrides, scheme]);

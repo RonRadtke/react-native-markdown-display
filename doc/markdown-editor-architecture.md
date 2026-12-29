@@ -99,6 +99,14 @@ commands and shortcuts are shared with plain mode unchanged.
 - The parser's output is a list of spans with marker and content ranges. It is
   the contract for other surfaces: a native add-on can draw the same spans
   with markers hidden, without a second parser.
+- `MarkdownSpanOptions.openFormat` names closing markers that count although a
+  space stands before them: the source is read as with a letter there, so the
+  parser itself stays a plain port of markdown-it. `utils/useOpenFormat.ts`
+  finds that offset by comparing the text before and after every change: only
+  what was a format before the space was typed is one. It is not guessed from
+  the text or the caret, because `2 *3 * 4` or two footnote stars look the
+  same. `utils/formatEdges.ts` moves the space out of the markers when the
+  caret has left them.
 - `MarkdownStyledTextInput` renders one memoized `Text` per line, so React only
   re-renders changed lines. A rejected edit cannot be reverted in place
   (children and `value` are mutually exclusive in React Native), so the input

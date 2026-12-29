@@ -2,10 +2,11 @@ import React, {useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import {ScrollView, type StyleProp, StyleSheet, type TextStyle, View} from 'react-native';
 
 import MarkdownStyledTextInput, {MarkdownStyledTextContext} from '../MarkdownStyledTextInput';
-import MarkdownTableEditor, {type MarkdownTableCellInputProps, MarkdownTableIslandContext, type MarkdownTableIslandContextValue, type MarkdownTablePart, textChange} from '../MarkdownTableEditor';
+import MarkdownTableEditor, {type MarkdownTableCellInputProps, MarkdownTableIslandContext, type MarkdownTableIslandContextValue, type MarkdownTablePart} from '../MarkdownTableEditor';
 import styles from './style';
 import {buildMarkdownEditorModel, type MarkdownSpanOptions} from '../utils/markdownSpans';
 import {findTables, type MarkdownTable} from '../utils/tableModel';
+import {textChange} from '../utils/textChange';
 import {useCommittedValue} from '../utils/useCommittedValue';
 import {hasFocus, refocus, toSelectionEvent} from '../utils/useRefocus';
 
@@ -301,7 +302,7 @@ const refresh = ({activeTable, focused: changed, identity: ids, selection, value
  * input (a prose input or a cell), otherwise to the prose input with the caret.
  */
 const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = React.forwardRef<MarkdownInputInstance, MarkdownStyledTextInputProps>(function MarkdownIslandInput(props, ref) {
-    const {autoFocus, colorScheme, editable, formatStyles, markdownit, maxLength, onBlur, onChangeText, onContentSizeChange, onFocus, onSelectionChange, placeholder, selection, style, underline, value, ...inputProps} = props;
+    const {autoFocus, colorScheme, editable, formatStyles, markdownit, maxLength, onBlur, onChangeText, onContentSizeChange, onFocus, onSelectionChange, openFormat, placeholder, selection, style, underline, value, ...inputProps} = props;
     const {autoCapitalize, autoCorrect, inputAccessoryViewID, keyboardAppearance, keyboardType, maxFontSizeMultiplier, onKeyPress, readOnly, returnKeyType, selectionColor, spellCheck} = inputProps;
     const context = useContext(MarkdownStyledTextContext);
     const parser = markdownit ?? context.markdownit;
@@ -656,7 +657,7 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
         const plainSelection: MarkdownSelection = pendingCaret === null ? selection : {end: pendingCaret, start: pendingCaret};
         const plain: ProseSegment = proseSegment(value, 0, value.length, FIRST_KEY, null);
 
-        return <MarkdownStyledTextInput {...inputProps} autoFocus={firstAutoFocus} colorScheme={colorScheme} editable={editable} formatStyles={formatStyles} markdownit={markdownit} maxLength={maxLength} onBlur={event => handleProseBlur(plain, event)} onChangeText={onChangeText} onContentSizeChange={onContentSizeChange} onFocus={event => handleProseFocus(plain, event)} onSelectionChange={event => handleProseSelection(plain, event, event.nativeEvent.selection)} placeholder={placeholder} ref={proseRefs.get(FIRST_KEY)} selection={plainSelection} style={style} underline={underline} value={value} />;
+        return <MarkdownStyledTextInput {...inputProps} autoFocus={firstAutoFocus} colorScheme={colorScheme} editable={editable} formatStyles={formatStyles} markdownit={markdownit} maxLength={maxLength} onBlur={event => handleProseBlur(plain, event)} onChangeText={onChangeText} onContentSizeChange={onContentSizeChange} onFocus={event => handleProseFocus(plain, event)} onSelectionChange={event => handleProseSelection(plain, event, event.nativeEvent.selection)} openFormat={openFormat} placeholder={placeholder} ref={proseRefs.get(FIRST_KEY)} selection={plainSelection} style={style} underline={underline} value={value} />;
     }
 
     const eol = /\r\n|\r|\n/.exec(value)?.[0] ?? '\n';
@@ -849,6 +850,7 @@ const MarkdownIslandInput: MarkdownRefComponent<MarkdownStyledTextInputProps> = 
 
                                     handleProseSelection(segment, event, {end: whole(end), start: whole(start)});
                                 }}
+                                openFormat={openFormat !== undefined && openFormat > segment.innerStart && openFormat < segment.innerStart + segment.inner.length ? openFormat - segment.innerStart : undefined}
                                 placeholder={segments.length === 1 ? placeholder : undefined}
                                 ref={proseRefs.get(segment.key)}
                                 scrollEnabled={false}
